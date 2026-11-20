@@ -17,7 +17,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, NamedTuple, cast
 from xml.sax.saxutils import escape as xml_escape
 
 import dragonmapper.transcriptions
@@ -70,7 +70,13 @@ _WAVENET_VOICES = ("cmn-TW-Wavenet-A", "cmn-TW-Wavenet-B", "cmn-TW-Wavenet-C")
 # so each clip is transcribed back (gemini_transcribe) and a clip that does not
 # say the text is thrown away. Flash-lite read all 18 word for word, so it is the
 # fallback.
-_GEMINI_TTS_MODELS = (("gemini-3.8-flash-tts", 2), ("gemini-3.8-flash-lite-tts", 2))
+#
+# Each model has a short tag that goes in the audio filename (build_audio_filename),
+# so that a clip from one model does not overwrite one from another and it can be
+# told which model spoke a clip. Gemini clips without a tag are from the 2.5
+# preview model.
+_GEMINI_TTS_MODELS = (("gemini-3.8-flash-tts", 2, "g38"), ("gemini-3.8-flash-lite-tts", 2, "g38l"))
+_GEMINI_MODEL_TAGS = frozenset(tag for _, _, tag in _GEMINI_TTS_MODELS)
 # The model that transcribes a clip to check it, see gemini_transcribe.
 _GEMINI_CHECK_MODEL = STRONG_GEMINI_MODEL
 _GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
@@ -118,6 +124,14 @@ _PRONUNCIATION_OVERRIDES: dict[str, tuple[str | None, ...]] = {
 }
 
 
+class SpokenAudio(NamedTuple):
+    """MP3 audio from chinese_tts, with the voice that actually spoke it and the tag of the Gemini model (None if not Gemini)."""
+
+    audio: bytes
+    voice: str
+    model_tag: str | None
+
+
 def short_voice_name(voice_name: str) -> str:
     """
     Shorten a voice name for use in a filename.
@@ -137,16 +151,22 @@ def voice_of_audio_field(field_value: str) -> str | None:
     Returns:
         str | None: The voice name, or None if the field has no file named by one of _TW_VOICES.
     """
-    match = re.search(r"\[sound:[^\]]*_([^_\]]+)_\d+\.mp3\]", field_value, re.IGNORECASE)
+    match = re.search(r"\[sound:([^\]]+)_\d+\.mp3\]", field_value, re.IGNORECASE)
     if not match:
         return None
-    short_name = match.group(1).lower()
+    # What is left is emir_tts_<text>_<voice>, with _<model tag> after it for a 3.8 Gemini clip
+    name_parts = match.group(1).lower().split("_")
+    if name_parts[-1] in _GEMINI_MODEL_TAGS:
+        name_parts.pop()
+    short_name = name_parts[-1]
     return next((voice for voice in _TW_VOICES if short_voice_name(voice).lower() == short_name), None)
 
 
-def build_audio_filename(text: str, voice_name: str, note_id: int) -> str:
+def build_audio_filename(text: str, spoken: SpokenAudio, note_id: int) -> str:
     """
-    Name an audio file emir_tts_<text>_<voice>_<note id>.mp3, within _MAX_AUDIO_FILENAME_BYTES.
+    Name an audio file emir_tts_<text>_<voice>[_<model tag>]_<note id>.mp3, within _MAX_AUDIO_FILENAME_BYTES.
+
+    The model tag is there only for a Gemini voice, see _GEMINI_TTS_MODELS.
 
     The text keeps only word characters (CJK, letters, digits, underscores) and
     is cut short to fit the byte limit; the note id keeps the name unique.
@@ -155,7 +175,8 @@ def build_audio_filename(text: str, voice_name: str, note_id: int) -> str:
     writes. A [sound:] tag in any other case still plays on macOS and Windows,
     whose filesystems ignore case, but AnkiDroid reports the file as missing.
     """
-    suffix = f"_{short_voice_name(voice_name)}_{note_id}.mp3"
+    model_part = f"_{spoken.model_tag}" if spoken.model_tag else ""
+    suffix = f"_{short_voice_name(spoken.voice)}{model_part}_{note_id}.mp3"
     prefix = "emir_tts_"
     budget = _MAX_AUDIO_FILENAME_BYTES - len(prefix.encode()) - len(suffix.encode())
     clean_text = re.sub(r"[^\w]", "", text)
@@ -416,9 +437,9 @@ def gemini_transcribe(mp3: bytes, text: str) -> str:
     return str(part.get("text", "")).strip()
 
 
-def gemini_tts(text: str, readings: list[Reading] | None, voice_name: str) -> bytes:
+def gemini_tts(text: str, readings: list[Reading] | None, voice_name: str) -> tuple[bytes, str]:
     """
-    Synthesize text with a Gemini TTS voice and return MP3, trying _GEMINI_TTS_MODELS in order.
+    Synthesize text with a Gemini TTS voice, trying _GEMINI_TTS_MODELS in order.
 
     Each clip is transcribed back (gemini_transcribe) and kept only if it says
     text (says_text), and every attempt is logged with what was heard; an
@@ -427,13 +448,16 @@ def gemini_tts(text: str, readings: list[Reading] | None, voice_name: str) -> by
     repeated character of a multi-pronunciation Hanzi note (得, 得, 得 pinned to
     dé, de, děi) mostly did, for all three voices.
 
+    Returns:
+        tuple[bytes, str]: The MP3 and the tag of the model that made it.
+
     Raises:
         GeminiTTSFailedError: If no attempt of any model gave a clip that passed the check
     """
     speaker = voice_name.removeprefix(_GEMINI_VOICE_PREFIX)
     prompt = build_gemini_prompt(text, readings)
     print(f"Gemini TTS target: {gemini_transcript(text, readings)}")
-    for model, attempts in _GEMINI_TTS_MODELS:
+    for model, attempts, model_tag in _GEMINI_TTS_MODELS:
         for attempt in range(1, attempts + 1):
             label = f"  {model} #{attempt}"
             mp3 = gemini_synthesize(model, prompt, speaker)
@@ -446,7 +470,7 @@ def gemini_tts(text: str, readings: list[Reading] | None, voice_name: str) -> by
                 continue
             exact = hanzi_only(heard) == hanzi_only(text)
             print(f"{label} heard: {heard}  -> accepted{'' if exact else ' (allowed fillers)'}")
-            return mp3
+            return mp3, model_tag
 
     raise GeminiTTSFailedError(f"No Gemini TTS model in {_GEMINI_TTS_MODELS} gave a clip that says {text!r}")
 
@@ -517,7 +541,7 @@ def chinese_tts(
     voice_name: str | None = None,
     pinyin_hint: str | None = None,
     speaking_rate: float = 1.0,
-) -> tuple[bytes, str]:
+) -> SpokenAudio:
     """
     Convert text to speech using Chinese Mandarin voice (Taiwanese or Mainland)
 
@@ -529,8 +553,8 @@ def chinese_tts(
         speaking_rate (float): Speed of speech (0.25 to 4.0, default 1.0). Slower rates may improve clarity.
 
     Returns:
-        tuple[bytes, str]: The MP3 audio and the voice that actually spoke it, which
-            differs from the picked one if a Gemini voice fell back to Wavenet.
+        SpokenAudio: The MP3 audio and the voice that actually spoke it, which differs
+            from the picked one if a Gemini voice fell back to Wavenet.
 
     Raises:
         ValueError: If a Gemini voice is requested with a speaking rate other than 1.0
@@ -545,22 +569,19 @@ def chinese_tts(
         voice_name = pick_voice(speaking_rate)
     print(f"Voice: {voice_name}")
 
-    audio_content: bytes | None = None
     if voice_name in _GEMINI_VOICES:
         if speaking_rate != 1.0:
             raise ValueError(f"{voice_name} does not support a speaking rate, got {speaking_rate}")
         try:
-            audio_content = gemini_tts(text, readings, voice_name)
+            audio_content, model_tag = gemini_tts(text, readings, voice_name)
+            return SpokenAudio(audio_content, voice_name, model_tag)
         except GeminiTTSFailedError:
             if not voice_is_random:
                 raise
             voice_name = random.choice(_WAVENET_VOICES)
             print(f"Gemini gave no usable audio, falling back to {voice_name}")
 
-    if audio_content is None:
-        audio_content = cloud_tts(text, readings, voice_name=voice_name, speaking_rate=speaking_rate)
-
-    return audio_content, voice_name
+    return SpokenAudio(cloud_tts(text, readings, voice_name=voice_name, speaking_rate=speaking_rate), voice_name, None)
 
 
 def save_audio(note_id: int, audio_filename: str, audio_data: bytes, field_name: str = "Audio") -> None:
@@ -640,10 +661,10 @@ def update_audio_for_note(
         print(f"Generating TTS audio for: {target_text} with pinyin hint: {pinyin_hint}")
     else:
         print(f"Generating TTS audio for: {target_text}")
-    audio_data, used_voice = chinese_tts(target_text, voice_name=voice_name, pinyin_hint=pinyin_hint, speaking_rate=speaking_rate)
+    spoken = chinese_tts(target_text, voice_name=voice_name, pinyin_hint=pinyin_hint, speaking_rate=speaking_rate)
 
-    # Generate audio filename, after synthesis so that it names the voice actually used
-    save_audio(note_id, build_audio_filename(target_text, used_voice, note_id), audio_data)
+    # Generate audio filename, after synthesis so that it names the voice and model actually used
+    save_audio(note_id, build_audio_filename(target_text, spoken, note_id), spoken.audio)
     print("Successfully updated note with new audio!")
 
 
@@ -694,9 +715,9 @@ def process_sentence_audio(
         return False
 
     print(f"Generating sentence TTS audio for: {sentence}")
-    audio_data, used_voice = chinese_tts(sentence, voice_name=voice_name, pinyin_hint=None, speaking_rate=speaking_rate)
+    spoken = chinese_tts(sentence, voice_name=voice_name, pinyin_hint=None, speaking_rate=speaking_rate)
 
-    save_audio(note_id, build_audio_filename(sentence, used_voice, note_id), audio_data, field_name="Sentence Audio")
+    save_audio(note_id, build_audio_filename(sentence, spoken, note_id), spoken.audio, field_name="Sentence Audio")
     print("Successfully updated note with new sentence audio!")
 
     # The new audio is in a current voice, so the note no longer needs flagging

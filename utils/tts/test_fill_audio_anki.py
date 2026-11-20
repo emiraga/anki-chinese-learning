@@ -16,7 +16,7 @@ Unit tests for checking a Gemini TTS transcript against the text it was meant to
 import sys
 
 import pytest
-from fill_audio_anki import says_text
+from fill_audio_anki import SpokenAudio, build_audio_filename, says_text, voice_of_audio_field
 
 # Transcripts come with full-width Chinese punctuation.
 COMMA = "\uff0c"
@@ -69,6 +69,50 @@ class TestSaysText:
 
     def test_rejects_too_long_leading(self):
         assert not says_text("嗯欸他們來學校參觀", "他們來學校參觀")
+
+
+class TestAudioFilename:
+    def test_gemini_flagship_tag(self):
+        spoken = SpokenAudio(b"", "gemini-Charon", "g38")
+        assert build_audio_filename("請輸入你的密碼。", spoken, 123) == "emir_tts_請輸入你的密碼_charon_g38_123.mp3"
+
+    def test_gemini_lite_tag(self):
+        spoken = SpokenAudio(b"", "gemini-Kore", "g38l")
+        assert build_audio_filename("我要還書", spoken, 123) == "emir_tts_我要還書_kore_g38l_123.mp3"
+
+    def test_wavenet_has_no_tag(self):
+        spoken = SpokenAudio(b"", "cmn-TW-Wavenet-C", None)
+        assert build_audio_filename("我要還書", spoken, 123) == "emir_tts_我要還書_twwc_123.mp3"
+
+    def test_flagship_and_lite_names_differ(self):
+        flagship = build_audio_filename("我要還書", SpokenAudio(b"", "gemini-Kore", "g38"), 123)
+        lite = build_audio_filename("我要還書", SpokenAudio(b"", "gemini-Kore", "g38l"), 123)
+        assert flagship != lite
+
+
+class TestVoiceOfAudioField:
+    @pytest.mark.parametrize(
+        ("field", "voice"),
+        [
+            ("[sound:emir_tts_請輸入你的密碼_charon_g38_1699354502861.mp3]", "gemini-Charon"),
+            ("[sound:emir_tts_請輸入你的密碼_kore_g38l_1699354502861.mp3]", "gemini-Kore"),
+            # Named before model tags: a 2.5 preview Gemini clip and a Wavenet clip
+            ("[sound:emir_tts_請輸入你的密碼_charon_1699354502861.mp3]", "gemini-Charon"),
+            ("[sound:emir_tts_請輸入你的密碼_twwc_1699354502861.mp3]", "cmn-TW-Wavenet-C"),
+        ],
+    )
+    def test_reads_voice(self, field: str, voice: str):
+        assert voice_of_audio_field(field) == voice
+
+    def test_round_trip(self):
+        spoken = SpokenAudio(b"", "gemini-Aoede", "g38")
+        assert voice_of_audio_field(f"[sound:{build_audio_filename('他們來學校參觀', spoken, 42)}]") == "gemini-Aoede"
+
+    def test_unknown_voice(self):
+        assert voice_of_audio_field("[sound:emir_tts_我要還書_puck_g38_123.mp3]") is None
+
+    def test_not_a_tts_file(self):
+        assert voice_of_audio_field("") is None
 
 
 if __name__ == "__main__":
