@@ -41,6 +41,27 @@
   text-decoration: none;
 }
 
+/* Front side: the character fills the whole screen */
+.hanzi-fullscreen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.hanzi-fullscreen p {
+  margin: 0;
+}
+
+.hanzi-fullscreen .hanzi,
+.hanzi-fullscreen .hanzi2 {
+  font-size: min(90vw, 80vh);
+  line-height: 1;
+}
+
 .meaning {
   text-align: center;
   font-family: CNstrokeorder;
