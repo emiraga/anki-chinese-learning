@@ -1,3 +1,28 @@
+Anki note types
+---------------
+
+Each note type's card templates and styling live in this directory, one
+subdirectory per note type:
+
+  connect-dots/   ConnectDots       (single card)
+  local-media/    LocalMediaClips   (single card)
+  tocfl/          TOCFL             (cards "meaning" and "listening")
+
+A single-card note type keeps front-template.html, back-template.html and
+styling.css directly in its directory. A note type with several cards keeps
+styling.css in its directory, and each card's front-template.html and
+back-template.html in a subdirectory named after the card (e.g. tocfl/meaning/).
+
+  ./anki/<dir>/deploy.py   push the repository's templates and styling to Anki
+                           (only what changed, showing a diff)
+  ./anki/tocfl/backup.py   pull TOCFL's templates and styling from Anki into the
+                           repository, after editing them in Anki's own editor
+
+Both need Anki running with AnkiConnect. The shared code is in
+utils/shared/anki_model_deploy.py.
+
+
+ConnectDots design notes
 ---------
 on mobile clicking anything flips the card to back side
 ---------

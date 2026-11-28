@@ -1,14 +1,22 @@
 """
-Deploying a note type's card templates and styling from the repository to Anki.
+Deploying a note type's card templates and styling between the repository and Anki.
 
 Each note type under `anki/<name>/` keeps its front template, back template and
 CSS as files, so they can be edited and reviewed like any other source. The
 deploy script in that directory hands the directory and the model's name to
 `deploy_model_templates()`, which pushes whatever differs from what Anki
 currently has - showing a diff of every change it makes.
+`backup_model_templates()` goes the other way, writing what Anki has into the
+same files.
+
+A note type with a single card ("Card 1") keeps its templates directly in
+`anki/<name>/`. A note type with several cards keeps each card's templates in a
+subdirectory named after the card (e.g. `anki/tocfl/meaning/`), and the shared
+styling.css in `anki/<name>/`.
 """
 
 import difflib
+from collections.abc import Sequence
 from pathlib import Path
 
 from .anki_utils import anki_connect_request
@@ -23,11 +31,30 @@ FRONT_TEMPLATE_FILE = "front-template.html"
 BACK_TEMPLATE_FILE = "back-template.html"
 STYLING_FILE = "styling.css"
 
+DEFAULT_CARD_NAME = "Card 1"
+
+
+def _card_dirs(base_dir: Path, card_names: Sequence[str] | None) -> dict[str, Path]:
+    """
+    Map each card's name to the directory holding its template files.
+
+    With no card names, the note type has the single default card, whose
+    templates live directly in `base_dir`.
+    """
+    if card_names is None:
+        return {DEFAULT_CARD_NAME: base_dir}
+    if not card_names:
+        raise ValueError("card_names must not be empty; pass None for a single-card note type")
+    return {name: base_dir / name for name in card_names}
+
 
 def _get_current_templates(model_name: str) -> dict[str, dict[str, str]]:
     """Get a model's current templates from Anki, keyed by card name."""
     response = anki_connect_request("modelTemplates", {"modelName": model_name})
-    return response.get("result", {})
+    result = response.get("result", {})
+    if not result:
+        raise Exception(f"Model '{model_name}' not found in Anki")
+    return result
 
 
 def _get_current_styling(model_name: str) -> str:
@@ -35,6 +62,12 @@ def _get_current_styling(model_name: str) -> str:
     response = anki_connect_request("modelStyling", {"modelName": model_name})
     result = response.get("result", {})
     return result.get("css", "")
+
+
+def _check_card_names(model_name: str, expected: Sequence[str], actual: Sequence[str]) -> None:
+    """Raise if the repository and Anki disagree about which cards the model has."""
+    if set(expected) != set(actual):
+        raise Exception(f"Model '{model_name}' has cards {sorted(actual)} in Anki, but the repository has templates for {sorted(expected)}")
 
 
 def _normalize_whitespace(text: str) -> str:
@@ -73,58 +106,59 @@ def _show_diff(name: str, old: str, new: str, max_lines: int = 10**9) -> None:
             shown += 1
 
 
-def deploy_model_templates(model_name: str, base_dir: Path, card_name: str = "Card 1") -> None:
+def deploy_model_templates(model_name: str, base_dir: Path, card_names: Sequence[str] | None = None) -> None:
     """
     Push a note type's templates and styling to Anki, if they changed.
 
     Args:
         model_name: Name of the note type in Anki (e.g. "ConnectDots")
-        base_dir: Directory holding front-template.html, back-template.html and styling.css
-        card_name: Name of the card template to update
+        base_dir: Directory holding styling.css, and the card templates (see module docstring)
+        card_names: Names of the model's cards, each with its own subdirectory;
+            None for a note type with the single default card
 
     Raises:
-        Exception: If the model does not exist in Anki, or AnkiConnect fails
+        Exception: If the model does not exist in Anki, its cards differ from
+            `card_names`, or AnkiConnect fails
         OSError: If one of the local files is missing
     """
     print(f"Deploying {model_name} templates to Anki...")
 
-    local_front = (base_dir / FRONT_TEMPLATE_FILE).read_text()
-    local_back = (base_dir / BACK_TEMPLATE_FILE).read_text()
-    local_css = (base_dir / STYLING_FILE).read_text()
-
+    card_dirs = _card_dirs(base_dir, card_names)
     current_templates = _get_current_templates(model_name)
-    current_css = _get_current_styling(model_name)
+    _check_card_names(model_name, list(card_dirs), list(current_templates))
 
-    if not current_templates:
-        raise Exception(f"Model '{model_name}' not found in Anki")
-
-    card_template = current_templates.get(card_name, {})
-    current_front = card_template.get("Front", "")
-    current_back = card_template.get("Back", "")
+    local_templates: dict[str, dict[str, str]] = {}
+    templates_changed = False
+    for card_name, card_dir in card_dirs.items():
+        local = {
+            "Front": (card_dir / FRONT_TEMPLATE_FILE).read_text(),
+            "Back": (card_dir / BACK_TEMPLATE_FILE).read_text(),
+        }
+        local_templates[card_name] = local
+        current = current_templates[card_name]
+        label = "" if card_names is None else f"{card_name}: "
+        for side, file_name in (("Front", FRONT_TEMPLATE_FILE), ("Back", BACK_TEMPLATE_FILE)):
+            current_side = current.get(side, "")
+            if _normalize_whitespace(local[side]) != _normalize_whitespace(current_side):
+                print(f"  {label}{side} template: changed")
+                _show_diff(f"{label}{file_name}", current_side, local[side])
+                templates_changed = True
 
     updates_made: list[str] = []
 
-    # Compare and update templates
-    front_changed = _normalize_whitespace(local_front) != _normalize_whitespace(current_front)
-    back_changed = _normalize_whitespace(local_back) != _normalize_whitespace(current_back)
-
-    if front_changed or back_changed:
-        if front_changed:
-            print("  Front template: changed")
-            _show_diff(FRONT_TEMPLATE_FILE, current_front, local_front)
-        if back_changed:
-            print("  Back template: changed")
-            _show_diff(BACK_TEMPLATE_FILE, current_back, local_back)
+    if templates_changed:
         print("  Updating templates...")
         anki_connect_request(
             "updateModelTemplates",
-            {"model": {"name": model_name, "templates": {card_name: {"Front": local_front, "Back": local_back}}}},
+            {"model": {"name": model_name, "templates": local_templates}},
         )
         updates_made.append("templates")
     else:
         print("  Templates: no changes")
 
     # Compare and update styling
+    local_css = (base_dir / STYLING_FILE).read_text()
+    current_css = _get_current_styling(model_name)
     if _normalize_whitespace(local_css) != _normalize_whitespace(current_css):
         print("  Styling: changed")
         _show_diff(STYLING_FILE, current_css, local_css)
@@ -136,5 +170,53 @@ def deploy_model_templates(model_name: str, base_dir: Path, card_name: str = "Ca
 
     if updates_made:
         print(f"\nUpdated: {', '.join(updates_made)}")
+    else:
+        print("\nNo updates needed - everything is in sync.")
+
+
+def _write_if_changed(path: Path, content: str) -> bool:
+    """Write `content` to `path` unless it already holds it; return whether it wrote."""
+    if path.exists() and path.read_text() == content:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+    return True
+
+
+def backup_model_templates(model_name: str, base_dir: Path, card_names: Sequence[str] | None = None) -> None:
+    """
+    Write a note type's templates and styling from Anki into the repository.
+
+    The layout is the same one `deploy_model_templates()` reads, so a backup
+    followed by a deploy changes nothing.
+
+    Args:
+        model_name: Name of the note type in Anki (e.g. "TOCFL")
+        base_dir: Directory to write styling.css, and the card templates, into
+        card_names: Names of the model's cards, each with its own subdirectory;
+            None for a note type with the single default card
+
+    Raises:
+        Exception: If the model does not exist in Anki, its cards differ from
+            `card_names`, or AnkiConnect fails
+    """
+    print(f"Backing up {model_name} templates from Anki...")
+
+    card_dirs = _card_dirs(base_dir, card_names)
+    current_templates = _get_current_templates(model_name)
+    _check_card_names(model_name, list(card_dirs), list(current_templates))
+
+    files: dict[Path, str] = {base_dir / STYLING_FILE: _get_current_styling(model_name)}
+    for card_name, card_dir in card_dirs.items():
+        current = current_templates[card_name]
+        files[card_dir / FRONT_TEMPLATE_FILE] = current.get("Front", "")
+        files[card_dir / BACK_TEMPLATE_FILE] = current.get("Back", "")
+
+    written = [path for path, content in files.items() if _write_if_changed(path, content)]
+    for path in written:
+        print(f"  Wrote {path.relative_to(base_dir)}")
+
+    if written:
+        print(f"\nUpdated {len(written)} file(s).")
     else:
         print("\nNo updates needed - everything is in sync.")

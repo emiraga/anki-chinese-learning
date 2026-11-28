@@ -1,0 +1,94 @@
+<div id="src" style="display:none" class="hanzi">{{Sentence Cloze Traditional}}</div>
+
+{{^Sentence Cloze Traditional}}
+     {{#POS}}({{POS}}) {{/POS}}
+     {{#Meaning 2}}{{Meaning 2}}{{/Meaning 2}}
+     {{^Meaning 2}}{{Meaning}}{{/Meaning 2}}
+{{/Sentence Cloze Traditional}}
+
+<div id="out"></div>
+<div id="len" class="cloze-len"></div>
+
+{{#Sentence Cloze Traditional}}
+
+
+  <span>
+     {{#POS}}({{POS}}) {{/POS}}
+     {{#Meaning 2}}{{Meaning 2}}{{/Meaning 2}}
+     {{^Meaning 2}}{{Meaning}}{{/Meaning 2}}
+     {{#Meaning Hint}}<br /> {{Meaning Hint}}{{/Meaning Hint}}
+     <br />
+  </span>
+
+<div class="hint-box" onclick="this.classList.toggle('show')">
+  <span class="hint-label">Hint</span>
+  <span class="hint-text">
+     {{Meaning Hint}}{{#Meaning Hint}} <hr />{{/Meaning Hint}}
+     {{#POS}}({{POS}}) {{/POS}}
+     {{#Meaning 2}}{{Meaning 2}}{{/Meaning 2}}
+     {{^Meaning 2}}{{Meaning}}{{/Meaning 2}}
+  </span>
+</div>
+{{/Sentence Cloze Traditional}}
+
+<style>
+  .hint-box {
+    display: inline-block;
+    font-size: 30px;
+    padding: 4px 14px;
+    border: 1px dashed #999;
+    border-radius: 8px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .hint-text { display: none; }
+  .hint-box:hover .hint-label,
+  .hint-box.show .hint-label { display: none; }
+  .hint-box:hover .hint-text,
+  .hint-box.show .hint-text { display: inline; }
+</style>
+
+<script>
+(function () {
+  var s = document.getElementById("src").innerHTML;
+  var counts = [];
+
+  function charCount(html) {
+    var tmp = document.createElement("div");
+    tmp.innerHTML = html;
+    var text = (tmp.textContent || "").replace(/\s+/g, "");
+    return Array.from(text).length;
+  }
+
+  document.getElementById("out").innerHTML = s.replace(
+    /\{\{c\d+::(.*?)(?:::(.*?))?\}\}/g,
+    function (m, ans, hint) {
+      var n = charCount(ans);
+      counts.push("(" + n + " character" + (n === 1 ? "" : "s") + ")");
+      return '<span class="cloze">[' + (hint || '...') + ']</span>';
+    }
+  );
+
+  document.getElementById("len").textContent = counts.join(" ");
+})();
+</script>
+
+<span class="big-type">{{type::Traditional}}</span>
+
+<div>(<span id="traditionalNumber">？</span> letters)</div>
+<div id="traditionalCount" style="display: none";>{{Traditional}}</div>
+
+<script>
+function insertNumberOfCharacters() {
+    let answer = document.querySelector("#traditionalCount").innerHTML;
+    document.querySelector("#traditionalNumber").innerHTML = answer.length;
+}
+insertNumberOfCharacters()
+</script>
+<hr />
+
+<details>
+  <summary>Example sentence</summary>
+  {{Examples English}}
+</details>
+
