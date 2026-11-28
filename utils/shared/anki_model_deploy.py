@@ -12,11 +12,13 @@ same files.
 A note type with a single card ("Card 1") keeps its templates directly in
 `anki/<name>/`. A note type with several cards keeps each card's templates in a
 subdirectory named after the card (e.g. `anki/tocfl/meaning/`), and the shared
-styling.css in `anki/<name>/`.
+styling.css in `anki/<name>/`. When a card's name in Anki is not a good directory
+name, the note type gives each card's subdirectory explicitly (e.g. Hanzi's
+"Character from Hanzi" card lives in `anki/hanzi/traditional/`).
 """
 
 import difflib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from .anki_utils import anki_connect_request
@@ -34,18 +36,27 @@ STYLING_FILE = "styling.css"
 DEFAULT_CARD_NAME = "Card 1"
 
 
-def _card_dirs(base_dir: Path, card_names: Sequence[str] | None) -> dict[str, Path]:
+Cards = Sequence[str] | Mapping[str, str]
+"""
+A note type's cards: either their names in Anki, each kept in a subdirectory of
+the same name, or a mapping from each card's name in Anki to its subdirectory.
+"""
+
+
+def _card_dirs(base_dir: Path, cards: Cards | None) -> dict[str, Path]:
     """
     Map each card's name to the directory holding its template files.
 
-    With no card names, the note type has the single default card, whose
+    With no cards given, the note type has the single default card, whose
     templates live directly in `base_dir`.
     """
-    if card_names is None:
+    if cards is None:
         return {DEFAULT_CARD_NAME: base_dir}
-    if not card_names:
-        raise ValueError("card_names must not be empty; pass None for a single-card note type")
-    return {name: base_dir / name for name in card_names}
+    if not cards:
+        raise ValueError("cards must not be empty; pass None for a single-card note type")
+    if isinstance(cards, Mapping):
+        return {name: base_dir / subdir for name, subdir in cards.items()}
+    return {name: base_dir / name for name in cards}
 
 
 def _get_current_templates(model_name: str) -> dict[str, dict[str, str]]:
@@ -106,24 +117,24 @@ def _show_diff(name: str, old: str, new: str, max_lines: int = 10**9) -> None:
             shown += 1
 
 
-def deploy_model_templates(model_name: str, base_dir: Path, card_names: Sequence[str] | None = None) -> None:
+def deploy_model_templates(model_name: str, base_dir: Path, cards: Cards | None = None) -> None:
     """
     Push a note type's templates and styling to Anki, if they changed.
 
     Args:
         model_name: Name of the note type in Anki (e.g. "ConnectDots")
         base_dir: Directory holding styling.css, and the card templates (see module docstring)
-        card_names: Names of the model's cards, each with its own subdirectory;
+        cards: The model's cards, each with its own subdirectory (see `Cards`);
             None for a note type with the single default card
 
     Raises:
         Exception: If the model does not exist in Anki, its cards differ from
-            `card_names`, or AnkiConnect fails
+            `cards`, or AnkiConnect fails
         OSError: If one of the local files is missing
     """
     print(f"Deploying {model_name} templates to Anki...")
 
-    card_dirs = _card_dirs(base_dir, card_names)
+    card_dirs = _card_dirs(base_dir, cards)
     current_templates = _get_current_templates(model_name)
     _check_card_names(model_name, list(card_dirs), list(current_templates))
 
@@ -136,7 +147,7 @@ def deploy_model_templates(model_name: str, base_dir: Path, card_names: Sequence
         }
         local_templates[card_name] = local
         current = current_templates[card_name]
-        label = "" if card_names is None else f"{card_name}: "
+        label = "" if cards is None else f"{card_dir.name}: "
         for side, file_name in (("Front", FRONT_TEMPLATE_FILE), ("Back", BACK_TEMPLATE_FILE)):
             current_side = current.get(side, "")
             if _normalize_whitespace(local[side]) != _normalize_whitespace(current_side):
@@ -183,7 +194,7 @@ def _write_if_changed(path: Path, content: str) -> bool:
     return True
 
 
-def backup_model_templates(model_name: str, base_dir: Path, card_names: Sequence[str] | None = None) -> None:
+def backup_model_templates(model_name: str, base_dir: Path, cards: Cards | None = None) -> None:
     """
     Write a note type's templates and styling from Anki into the repository.
 
@@ -193,16 +204,16 @@ def backup_model_templates(model_name: str, base_dir: Path, card_names: Sequence
     Args:
         model_name: Name of the note type in Anki (e.g. "TOCFL")
         base_dir: Directory to write styling.css, and the card templates, into
-        card_names: Names of the model's cards, each with its own subdirectory;
+        cards: The model's cards, each with its own subdirectory (see `Cards`);
             None for a note type with the single default card
 
     Raises:
         Exception: If the model does not exist in Anki, its cards differ from
-            `card_names`, or AnkiConnect fails
+            `cards`, or AnkiConnect fails
     """
     print(f"Backing up {model_name} templates from Anki...")
 
-    card_dirs = _card_dirs(base_dir, card_names)
+    card_dirs = _card_dirs(base_dir, cards)
     current_templates = _get_current_templates(model_name)
     _check_card_names(model_name, list(card_dirs), list(current_templates))
 

@@ -1,0 +1,100 @@
+<audio src="_silent.mp3" autoplay></audio>
+
+<div id="ddw-hanzi" class="hanzi2">{{Hanzi}}/{{Traditional}}</div>
+
+{{#Meaning 2}}
+<div style="font-weight: bold">Short: {{Meaning 2}}</div>
+{{/Meaning 2}}
+
+<div>Meaning: {{Meaning}}</div>
+
+<div>
+  {{Audio}}
+  <span id="ddw-zhuyin" style="font-size: 50px;">{{Zhuyin}}</span>
+  <br />
+  <span class="pinyin">{{Pinyin}}</span>
+  {{Pinyin others}}
+</div>
+<div><a id="plecoMobile" href="plecoapi://x-callback-url/df?hw={{Traditional}}">Pleco</a></div>
+
+{{#Sound component character}}<hr /><div>Sound from: <a style="font-size: 60px"  href="plecoapi://x-callback-url/df?hw={{Sound component character}}">{{Sound component character}}</a></div>{{/Sound component character}}
+
+Props: {{Props}}
+
+<div>Pegs: {{Mnemonic pegs}}</div>
+
+{{Anki Tags}}
+
+
+{{#Mnemonic}}<hr /><div>{{Mnemonic}}</div>{{/Mnemonic}}
+
+{{#HackChineseOutlier Etymology}}<hr /><div>{{HackChineseOutlier Etymology}}</div>{{/HackChineseOutlier Etymology}}
+
+{{#Dongchinese Etymology}}<hr /><div>{{Dongchinese Etymology}}</div>{{/Dongchinese Etymology}}
+
+<hr />
+
+<div>{{Yellowbridge Etymology}}</div>
+
+{{#Rtega Mnemonic}}<hr /> <div>{{Rtega Mnemonic}}</div><hr />{{/Rtega Mnemonic}}
+<div class="hanzi">{{Same Pinyin Traditional}}</div>
+
+<hr/>
+<div class="hanzi" style='font-size: 40px;'>{{Same Syllable Traditional}}</div>
+<hr/>
+<div style='font-family: "Arial"; font-size: 30px;'>{{Example sentences}}</div>
+
+<script>
+
+function applyToneClasses() {
+    // Process Zhuyin
+    document.querySelectorAll('#ddw-zhuyin').forEach(el => {
+        const syllables = el.textContent.split(' ');
+        let html = '';
+        let tones = []; // Store tones for hanzi coloring
+        
+        syllables.forEach((syllable, index) => {
+            if (syllable.trim() === '') return;
+            
+            let tone = 1; // default tone 1
+            if (syllable.includes('ˊ')) tone = 2;
+            else if (syllable.includes('ˇ')) tone = 3;
+            else if (syllable.includes('ˋ')) tone = 4;
+            else if (syllable.includes('˙')) tone = 0;
+            
+            tones.push(tone);
+            html += `<span class="tone tone-${tone}">${syllable}</span>`;
+            if (index < syllables.length - 1) html += ' ';
+        });
+        
+        el.innerHTML = html;
+        
+        // Process Traditional characters with same tones
+        const hanziEl = document.getElementById('ddw-hanzi');
+        if (hanziEl) {
+            const hanziText = hanziEl.textContent.trim();
+            const chars = hanziText.split('');
+            let hanziHtml = '';
+            
+            chars.forEach((char, index) => {
+                // Skip spaces and punctuation
+                if (char === ' ' || char === '，' || char === '。' || char === '、' || 
+                    char === '？' || char === '！' || char === '：' || char === '；') {
+                    hanziHtml += char;
+                } else if (index < tones.length) {
+                    // Apply tone color to character
+                    hanziHtml += `<span class="char tone tone-${tones[index]}">${char}</span>`;
+                } else {
+                    // If we run out of tones, use default styling
+                    hanziHtml += `<span class="char">${char}</span>`;
+                }
+            });
+            
+            hanziEl.innerHTML = hanziHtml;
+        }
+    });
+}
+
+applyToneClasses();
+</script>
+

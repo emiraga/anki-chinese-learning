@@ -1,0 +1,77 @@
+@font-face {
+  font-family: "TW-MOE-Std-Kai";
+  src: url('_MoeStandardKai.ttf') format("truetype");
+}
+
+.card {
+ font-family: arial;
+ font-size: 20px;
+ text-align: center;
+ color: black;
+ background-color: white;
+}
+
+.pinyin{
+  word-wrap: break-word; font-family: arial;
+  font-size: 28px; font-weight: bold; text-decoration: none;
+}
+
+.pinyin2{
+  word-wrap: break-word; font-family: arial;
+  font-size: 26px; text-decoration: none;
+}
+
+.notes{
+  font-family: arial; font-size: 12px; text-decoration: none;
+}
+
+.hanzi {
+  word-wrap: break-word;
+  text-align: center;
+  font-family: 'TW-MOE-Std-Kai', 'TW-Kai', kaiti, cursive;
+  font-size: 140px;
+  text-decoration: none;
+}
+
+.hanzi2 {
+  word-wrap: break-word;
+  text-align: center;
+  font-family: cursive;
+  font-size: 140px;
+  text-decoration: none;
+}
+
+.meaning {
+  text-align: center;
+  font-family: CNstrokeorder;
+  color:#B6B6F0;
+  font-size: 80px;
+  text-decoration: none;
+}
+.tone1 {color: green;}
+.tone2 {color: blue;}
+.tone3 {color: red;}
+.tone4 {color: black;}
+.tone5 {color: gray;}
+
+.tone-1 { color: #e30000; }
+.tone-2 { color: #02b31c; }
+.tone-3 { color: #1510f0; }
+.tone-4 { color: #8900bf; }
+.tone-5 { color: #777777; }
+
+
+a { text-decoration: none; }
+
+
+/* Rtega inlined SVG styling */
+.inlined-svg {
+  display: inline-block;
+  height: auto;
+  max-height: 3em;
+  width: auto;
+  max-width: 100%;
+  vertical-align: middle;
+  margin: 0 0.25em;
+  overflow: visible;
+}
