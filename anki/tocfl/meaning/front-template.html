@@ -70,7 +70,43 @@
   );
 
   document.getElementById("len").textContent = counts.join(" ");
+
+  fitClozeToWidth(document.getElementById("out"));
 })();
+
+// Grow the sentence so it fills the line on wide screens. The stylesheet
+// font size is the minimum: if the sentence does not fit on one line at
+// that size, it stays there and wraps.
+function fitClozeToWidth(out) {
+  if (!out.innerHTML.trim()) return;
+
+  var line = document.createElement("span");
+  line.className = "cloze-line";
+  while (out.firstChild) line.appendChild(out.firstChild);
+  out.appendChild(line);
+
+  function fit() {
+    out.style.fontSize = "";
+    line.style.whiteSpace = "nowrap";
+    var minSize = parseFloat(getComputedStyle(out).fontSize);
+    var available = out.clientWidth;
+    var natural = line.getBoundingClientRect().width;
+    line.style.whiteSpace = "";
+    if (natural > 0 && natural < available) {
+      // Slightly under 1 so rounding never pushes the last character to a new line.
+      out.style.fontSize = (minSize * available * 0.98) / natural + "px";
+    }
+  }
+
+  // Anki reuses the webview between cards, so replace any earlier listener.
+  if (window.__clozeFit) window.removeEventListener("resize", window.__clozeFit);
+  window.__clozeFit = fit;
+  window.addEventListener("resize", fit);
+
+  fit();
+  // Re-fit once web fonts have loaded, since they change the width.
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+}
 </script>
 
 <span class="big-type">{{type::Traditional}}</span>
