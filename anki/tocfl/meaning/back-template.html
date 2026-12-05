@@ -163,9 +163,11 @@ function getTones(pinyin) {
   return tones;
 }
 
+// `var`, not const/let: Anki reuses the webview between cards and re-runs this
+// script in the same global scope, where a second const declaration throws.
 // \p{Han} according to ftp://ftp.unicode.org/Public/UNIDATA/Scripts.txt (only codepoints lower than U+FFFF)
-const Han = '\u2E80-\u2E99\u2E9B-\u2EF3\u2F00-\u2FD5\u3005\u3007\u3021-\u3029\u3038-\u303A\u303B\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFA6D\uFA70-\uFAD9';
-const hanziRe = '[0-9'+Han+']';
+var Han = '\u2E80-\u2E99\u2E9B-\u2EF3\u2F00-\u2FD5\u3005\u3007\u3021-\u3029\u3038-\u303A\u303B\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFA6D\uFA70-\uFAD9';
+var hanziRe = '[0-9'+Han+']';
 
 // Tones of the hanzi, in order, from the pinyin field.
 function getCardTones() {
