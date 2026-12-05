@@ -68,6 +68,17 @@ The pinyin of a related word comes from its note in the active deck, else the
 TOCFL lists, else the moedict dump (loaded only when needed), else the pinyin
 the model suggested along with the connections.
 
+Regenerating keeps what the old Connections JSON listed and the model dropped
+this time (its output varies from call to call): synonyms, antonyms, pairings,
+measure words and regional equivalents are merged, the new ones first, with
+no size limit. To get rid of a wrong or outdated entry, or a list that has
+grown too long, regenerate the word from scratch:
+
+    ./fill_connections_field.py --word 擺 --force --replace
+
+--replace applies to every word regenerated in that run, including the
+related words that join the same model call.
+
 Only single words are processed: sentences, phrases longer than 4 characters
 and idioms (POS "Id") are skipped. Connections JSON of the current schema
 version is only overwritten when a related word is being filled; clear the
@@ -82,7 +93,8 @@ Both rendered fields are refreshed on every run for every note with current
 Connections JSON. Connections HTML marks which related words are in the active
 deck, and synonyms, antonyms and related words are shown from both sides, so it
 changes as the deck grows without needing any model call. A word linked by hand
-is shown only under "Related words", not again as a synonym or antonym.
+is shown only under "Related words" - the first section, since the learner
+picked those words - not again as a synonym or antonym.
 """
 
 import argparse
@@ -969,10 +981,87 @@ def generate_group(group: Group, finder: RelationFinder, pinyin_lookup: PinyinLo
     raise Exception(f"No valid reply for {[t.word for t in group.targets]} after {GENERATION_ATTEMPTS} attempts") from last_error
 
 
-def generate_all(groups: list[Group], finder: RelationFinder, pinyin_lookup: PinyinLookup, dry_run: bool) -> int:
+def merge_connections(new: Connections, old: Connections, target: DeckWord, deck_index: dict[str, DeckWord]) -> list[str]:
+    """
+    Keep what the model listed before but dropped this time, since its output
+    varies from call to call: synonyms, antonyms, pairings, measure words and
+    regional equivalents of the old connections are appended to the new ones.
+
+    A word the new reply lists anywhere is not kept again (so a word may move
+    from synonyms to antonyms), nor is a word linked by hand (shown under
+    Related words). The hint, register and related diffs are the new ones.
+    Merged lists have no size limit: the model adds at most a few words per
+    call, and --replace starts over. The old pinyin of a kept word is kept as well.
+
+    Args:
+        new: The connections just generated, changed in place
+        old: The connections the note had before
+        target: The note the connections belong to
+        deck_index: Every spelling in the active deck, to compare spellings
+
+    Returns:
+        The words kept from the old connections
+    """
+
+    def forms_of(w: str) -> frozenset[str]:
+        entry = deck_index.get(w)
+        return entry.forms if entry is not None else frozenset([w])
+
+    taken: set[str] = set(target.forms)
+    for w in [
+        *target.related_words,
+        *(s["w"] for s in new["synonyms"]),
+        *(a["w"] for a in new["antonyms"]),
+        *(r["w"] for r in new.get("related", [])),
+        *(p["w"] for p in new["pairs_with"]),
+    ]:
+        taken |= forms_of(w)
+
+    kept: list[str] = []
+
+    def keep(w: str) -> None:
+        kept.append(w)
+        taken.update(forms_of(w))
+
+    for key in ("synonyms", "antonyms"):
+        merged = new[key]
+        for entry in old[key]:
+            if entry["w"] not in taken:
+                merged.append(entry)
+                keep(entry["w"])
+
+    for pairing in old["pairs_with"]:
+        if pairing["w"] not in taken:
+            new["pairs_with"].append(pairing)
+            keep(pairing["w"])
+
+    for measure_word in old["measure_words"]:
+        if measure_word not in new["measure_words"]:
+            new["measure_words"].append(measure_word)
+            kept.append(measure_word)
+
+    # An equivalent only makes sense while the word is still regional
+    if new["region"]["usage"] != "both":
+        equivalents = new["region"]["equivalents"]
+        for equivalent in old["region"]["equivalents"]:
+            if all(e["w"] != equivalent["w"] for e in equivalents):
+                equivalents.append(equivalent)
+                kept.append(equivalent["w"])
+
+    old_pinyin: dict[str, str] = old.get("pinyin", {})
+    kept_pinyin = {w: old_pinyin[w] for w in kept if w in old_pinyin and w not in new.get("pinyin", {})}
+    if kept_pinyin:
+        new["pinyin"] = {**new.get("pinyin", {}), **kept_pinyin}
+    return kept
+
+
+def generate_all(groups: list[Group], finder: RelationFinder, pinyin_lookup: PinyinLookup, dry_run: bool, replace: bool) -> int:
     """
     Run the groups' model calls in parallel and save each result as it arrives,
     so that the work already done is kept if a later call fails.
+
+    Unless replace is set, the regenerated connections keep what the old ones
+    listed and the model dropped (see merge_connections).
 
     Returns:
         Number of notes filled
@@ -990,9 +1079,13 @@ def generate_all(groups: list[Group], finder: RelationFinder, pinyin_lookup: Pin
             context = f" (context: {' '.join(w.word for w in group.context)})" if group.context else ""
             print(f"[{done}/{len(groups)}] {' '.join(t.word for t in group.targets)}{context}")
             for target in group.targets:
-                value = json.dumps(connections_by_note[target.note_id], ensure_ascii=False)
-                regenerated = " (regenerated)" if has_current_connections(target) else ""
-                print(f"  {target.word}{regenerated}: {value}")
+                connections = connections_by_note[target.note_id]
+                old = current_connections(target)
+                kept: list[str] = [] if old is None or replace else merge_connections(connections, old, target, pinyin_lookup.deck_index)
+                value = json.dumps(connections, ensure_ascii=False)
+                regenerated = " (regenerated)" if old is not None else ""
+                kept_text = f" (kept from before: {' '.join(kept)})" if kept else ""
+                print(f"  {target.word}{regenerated}{kept_text}: {value}")
                 if not dry_run:
                     update_note_fields(target.note_id, {CONNECTIONS_JSON_FIELD: value})
                 target.connections_json = value
@@ -1092,6 +1185,15 @@ def render_connections_html(
         merged.sort(key=lambda related: not is_learned(related["w"], deck_index))
         return [entry(related["w"], related["diff"]) for related in merged]
 
+    # Words linked by hand come first: the learner picked them. The field
+    # decides which words are shown; a diff comes from this word's
+    # connections, else from the other word's (a diff names both words)
+    diffs = {canonical_word(e["w"], deck_index): e["diff"] for e in extra_related}
+    diffs |= {canonical_word(r["w"], deck_index): r["diff"] for r in connections.get("related", [])}
+    related_lines = [entry(w, diffs.get(canonical_word(w, deck_index), "")) for w in learned_first(related_words, deck_index)]
+    if related_lines:
+        sections.append(["Related words", *related_lines])
+
     synonym_lines = word_diff_lines(connections["synonyms"], extra_synonyms)
     if synonym_lines:
         sections.append(["Similar words", *synonym_lines])
@@ -1099,14 +1201,6 @@ def render_connections_html(
     antonym_lines = word_diff_lines(connections["antonyms"], extra_antonyms)
     if antonym_lines:
         sections.append(["Opposites", *antonym_lines])
-
-    # The field decides which words are shown; a diff comes from this word's
-    # connections, else from the other word's (a diff names both words)
-    diffs = {canonical_word(e["w"], deck_index): e["diff"] for e in extra_related}
-    diffs |= {canonical_word(r["w"], deck_index): r["diff"] for r in connections.get("related", [])}
-    related_lines = [entry(w, diffs.get(canonical_word(w, deck_index), "")) for w in learned_first(related_words, deck_index)]
-    if related_lines:
-        sections.append(["Related words", *related_lines])
 
     if connections["pairs_with"]:
         sections.append(["Pairs with", ", ".join(escape_html(p["pattern"]) for p in connections["pairs_with"])])
@@ -1247,6 +1341,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--force", action="store_true", help="With --word, regenerate the words even when their Connections JSON is up to date"
     )
+    parser.add_argument(
+        "--replace",
+        action="store_true",
+        help="Replace regenerated connections as a whole, instead of keeping the related words the model dropped",
+    )
     links = parser.add_mutually_exclusive_group()
     links.add_argument(
         "--relate",
@@ -1292,7 +1391,7 @@ def main() -> None:
         groups = build_groups(start_words, finder)
         finder.prefetch_moedict([target for group in groups for target in group.targets])
         print(f"Generating connections with {STRONG_GEMINI_MODEL}: {sum(len(g.targets) for g in groups)} word(s) in {len(groups)} group(s)")
-        filled = generate_all(groups, finder, pinyin_lookup, args.dry_run)
+        filled = generate_all(groups, finder, pinyin_lookup, args.dry_run, args.replace)
 
     rendered = render_all(words, deck_index, pinyin_lookup, args.dry_run)
 

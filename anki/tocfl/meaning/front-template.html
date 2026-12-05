@@ -1,9 +1,11 @@
-<div id="src" style="display:none" class="hanzi">{{Sentence Cloze Traditional}}</div>
+<div id="src" style="display: none" class="hanzi">
+  {{Sentence Cloze Traditional}}
+</div>
 
 {{^Sentence Cloze Traditional}}
-     {{#POS}}({{POS}}) {{/POS}}
-     {{#Meaning 2}}{{Meaning 2}}{{/Meaning 2}}
-     {{^Meaning 2}}{{Meaning}}{{/Meaning 2}}
+{{#POS}}({{POS}}) {{/POS}}
+{{#Meaning 2}}{{Meaning 2}}{{/Meaning 2}}
+{{^Meaning 2}}{{Meaning}}{{/Meaning 2}}
 {{/Sentence Cloze Traditional}}
 
 <div id="out"></div>
@@ -11,22 +13,15 @@
 
 {{#Sentence Cloze Traditional}}
 
-
-  <span>
-     {{#POS}}({{POS}}) {{/POS}}
-     {{#Meaning 2}}{{Meaning 2}}{{/Meaning 2}}
-     {{^Meaning 2}}{{Meaning}}{{/Meaning 2}}
-     {{#Meaning Hint}}<br /> {{Meaning Hint}}{{/Meaning Hint}}
-     <br />
-  </span>
-
 <div class="hint-box" onclick="this.classList.toggle('show')">
   <span class="hint-label">Hint</span>
   <span class="hint-text">
-     {{Meaning Hint}}{{#Meaning Hint}} <hr />{{/Meaning Hint}}
-     {{#POS}}({{POS}}) {{/POS}}
-     {{#Meaning 2}}{{Meaning 2}}{{/Meaning 2}}
-     {{^Meaning 2}}{{Meaning}}{{/Meaning 2}}
+    {{Meaning Hint}}{{#Meaning Hint}}
+    <hr />
+    {{/Meaning Hint}}
+    {{#POS}}({{POS}}) {{/POS}}
+    {{#Meaning 2}}{{Meaning 2}}{{/Meaning 2}}
+    {{^Meaning 2}}{{Meaning}}{{/Meaning 2}}
   </span>
 </div>
 {{/Sentence Cloze Traditional}}
@@ -41,85 +36,92 @@
     cursor: pointer;
     user-select: none;
   }
-  .hint-text { display: none; }
+  .hint-text {
+    display: none;
+  }
   .hint-box:hover .hint-label,
-  .hint-box.show .hint-label { display: none; }
+  .hint-box.show .hint-label {
+    display: none;
+  }
   .hint-box:hover .hint-text,
-  .hint-box.show .hint-text { display: inline; }
+  .hint-box.show .hint-text {
+    display: inline;
+  }
 </style>
 
 <script>
-(function () {
-  var s = document.getElementById("src").innerHTML;
-  var counts = [];
+  (function () {
+    var s = document.getElementById("src").innerHTML;
+    var counts = [];
 
-  function charCount(html) {
-    var tmp = document.createElement("div");
-    tmp.innerHTML = html;
-    var text = (tmp.textContent || "").replace(/\s+/g, "");
-    return Array.from(text).length;
-  }
-
-  document.getElementById("out").innerHTML = s.replace(
-    /\{\{c\d+::(.*?)(?:::(.*?))?\}\}/g,
-    function (m, ans, hint) {
-      var n = charCount(ans);
-      counts.push("(" + n + " character" + (n === 1 ? "" : "s") + ")");
-      return '<span class="cloze">[' + (hint || '...') + ']</span>';
+    function charCount(html) {
+      var tmp = document.createElement("div");
+      tmp.innerHTML = html;
+      var text = (tmp.textContent || "").replace(/\s+/g, "");
+      return Array.from(text).length;
     }
-  );
 
-  document.getElementById("len").textContent = counts.join(" ");
+    document.getElementById("out").innerHTML = s.replace(
+      /\{\{c\d+::(.*?)(?:::(.*?))?\}\}/g,
+      function (m, ans, hint) {
+        var n = charCount(ans);
+        counts.push("(" + n + " character" + (n === 1 ? "" : "s") + ")");
+        return '<span class="cloze">[' + (hint || "...") + "]</span>";
+      },
+    );
 
-  fitClozeToWidth(document.getElementById("out"));
-})();
+    document.getElementById("len").textContent = counts.join(" ");
 
-// Grow the sentence so it fills the line on wide screens. The stylesheet
-// font size is the minimum: if the sentence does not fit on one line at
-// that size, it stays there and wraps.
-function fitClozeToWidth(out) {
-  if (!out.innerHTML.trim()) return;
+    fitClozeToWidth(document.getElementById("out"));
+  })();
 
-  var line = document.createElement("span");
-  line.className = "cloze-line";
-  while (out.firstChild) line.appendChild(out.firstChild);
-  out.appendChild(line);
+  // Grow the sentence so it fills the line on wide screens. The stylesheet
+  // font size is the minimum: if the sentence does not fit on one line at
+  // that size, it stays there and wraps.
+  function fitClozeToWidth(out) {
+    if (!out.innerHTML.trim()) return;
 
-  function fit() {
-    out.style.fontSize = "";
-    line.style.whiteSpace = "nowrap";
-    var minSize = parseFloat(getComputedStyle(out).fontSize);
-    var available = out.clientWidth;
-    var natural = line.getBoundingClientRect().width;
-    line.style.whiteSpace = "";
-    if (natural > 0 && natural < available) {
-      // Slightly under 1 so rounding never pushes the last character to a new line.
-      out.style.fontSize = (minSize * available * 0.98) / natural + "px";
+    var line = document.createElement("span");
+    line.className = "cloze-line";
+    while (out.firstChild) line.appendChild(out.firstChild);
+    out.appendChild(line);
+
+    function fit() {
+      out.style.fontSize = "";
+      line.style.whiteSpace = "nowrap";
+      var minSize = parseFloat(getComputedStyle(out).fontSize);
+      var available = out.clientWidth;
+      var natural = line.getBoundingClientRect().width;
+      line.style.whiteSpace = "";
+      if (natural > 0 && natural < available) {
+        // Slightly under 1 so rounding never pushes the last character to a new line.
+        out.style.fontSize = (minSize * available * 0.98) / natural + "px";
+      }
     }
+
+    // Anki reuses the webview between cards, so replace any earlier listener.
+    if (window.__clozeFit)
+      window.removeEventListener("resize", window.__clozeFit);
+    window.__clozeFit = fit;
+    window.addEventListener("resize", fit);
+
+    fit();
+    // Re-fit once web fonts have loaded, since they change the width.
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
   }
-
-  // Anki reuses the webview between cards, so replace any earlier listener.
-  if (window.__clozeFit) window.removeEventListener("resize", window.__clozeFit);
-  window.__clozeFit = fit;
-  window.addEventListener("resize", fit);
-
-  fit();
-  // Re-fit once web fonts have loaded, since they change the width.
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
-}
 </script>
 
 <span class="big-type">{{type::Traditional}}</span>
 
 <div>(<span id="traditionalNumber">？</span> letters)</div>
-<div id="traditionalCount" style="display: none";>{{Traditional}}</div>
+<div id="traditionalCount" style="display: none" ;>{{Traditional}}</div>
 
 <script>
-function insertNumberOfCharacters() {
+  function insertNumberOfCharacters() {
     let answer = document.querySelector("#traditionalCount").innerHTML;
     document.querySelector("#traditionalNumber").innerHTML = answer.length;
-}
-insertNumberOfCharacters()
+  }
+  insertNumberOfCharacters();
 </script>
 <hr />
 
@@ -127,4 +129,3 @@ insertNumberOfCharacters()
   <summary>Example sentence</summary>
   {{Examples English}}
 </details>
-

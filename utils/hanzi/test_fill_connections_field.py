@@ -27,6 +27,7 @@ from fill_connections_field import (
     DeckWord,
     PinyinLookup,
     build_deck_index,
+    merge_connections,
     needs_connections,
     parse_related_words,
     related_words_without_diff,
@@ -99,6 +100,26 @@ class TestSyncRelatedWords:
         assert sync_related_words(words, build_deck_index(words), dry_run=True) == 1
         assert b.related_words == ["陳列"]
         assert sync_related_words(words, build_deck_index(words), dry_run=True) == 0
+
+
+class TestMergeConnections:
+    def test_keeps_dropped_words(self):
+        old = make_connections(
+            synonyms=[{"w": "放", "diff": "擺 ... 放"}, {"w": "陳列", "diff": "擺 ... 陳列"}, {"w": "安排", "diff": "擺 ... 安排"}],
+            antonyms=[{"w": "收", "diff": "擺 ... 收"}],
+            pinyin={"安排": "ānpái"},
+        )
+        new = make_connections(
+            synonyms=[{"w": "放", "diff": "擺 new 放"}],
+            antonyms=[{"w": "安排", "diff": "擺 ... 安排 as antonym"}],
+        )
+        # 陳列 is linked by hand, so it stays out of synonyms
+        target = make_word(1, "擺", ["陳列"])
+        kept = merge_connections(new, old, target, build_deck_index([target]))
+        assert kept == ["收"]
+        assert new["synonyms"] == [{"w": "放", "diff": "擺 new 放"}]
+        assert [a["w"] for a in new["antonyms"]] == ["安排", "收"]
+        assert "pinyin" not in new
 
 
 class TestRenderRelated:

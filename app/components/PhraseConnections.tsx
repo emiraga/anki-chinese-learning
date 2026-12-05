@@ -322,6 +322,17 @@ export const PhraseConnectionsSection: React.FC<{
           </Section>
         )}
 
+        {/* Words linked by hand come first: the learner picked them */}
+        {phrase.relatedWords !== undefined && (
+          <Section title="Related words">
+            <RelatedWordsEditor
+              word={phraseForms(phrase)[0]}
+              related={related}
+              phrasesByForm={phrasesByForm}
+            />
+          </Section>
+        )}
+
         {synonyms.length > 0 && (
           <Section title="Similar words">
             <WordDiffList words={synonyms} phrasesByForm={phrasesByForm} />
@@ -331,16 +342,6 @@ export const PhraseConnectionsSection: React.FC<{
         {antonyms.length > 0 && (
           <Section title="Opposites">
             <WordDiffList words={antonyms} phrasesByForm={phrasesByForm} />
-          </Section>
-        )}
-
-        {phrase.relatedWords !== undefined && (
-          <Section title="Related words">
-            <RelatedWordsEditor
-              word={phraseForms(phrase)[0]}
-              related={related}
-              phrasesByForm={phrasesByForm}
-            />
           </Section>
         )}
 
