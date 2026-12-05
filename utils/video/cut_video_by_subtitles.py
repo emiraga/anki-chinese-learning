@@ -53,7 +53,7 @@ Used commands:
     MEDIA_DIR="~/InProgressTemporary/you are the apple of my eye" yarn dev
 
     (The clips are served by the `yarn dev` server at
-    http://[::1]:5173/local-media/ - see vite_serve_media.ts. Don't use
+    http://127.0.0.1:5173/local-media/ - see vite_serve_media.ts. Don't use
     `python3 -m http.server`: it ignores Range requests, which makes the clips
     non-seekable in the Anki card and breaks the trimDurationStart seek.)
 """

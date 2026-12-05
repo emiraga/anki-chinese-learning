@@ -23,10 +23,27 @@ Connections JSON holds:
      "register": "colloquial" | "neutral" | "formal" | "written",
      "region": {"usage": "tw" | "cn" | "both", "equivalents": [{"w": "出租車", "region": "cn"}]},
      "pairs_with": [{"w": "所以", "pattern": "因為…所以…"}],
+     "related": [{"w": "出示", "diff": "<how this word differs from 出示, in English>"}],
      "pinyin": {"出租車": "chūzūchē"}}
 
 "pinyin" is optional: the model's pinyin of related words, kept only for words
-whose pinyin is not found elsewhere.
+whose pinyin is not found elsewhere. "related" is optional too: one diff for
+each word of the note's "Related Words" field.
+
+"Related Words" is filled by hand: words the learner associates with this one
+even when no dictionary calls them synonyms or antonyms (陳列 and 出示), as a
+comma-separated list. The model never writes it. A link always goes both ways:
+every run adds the reverse link to the other word's note when it is in the
+active deck. A word may be linked from the command line too:
+
+    ./fill_connections_field.py --relate 陳列 出示 展示
+    ./fill_connections_field.py --unrelate 陳列 出示
+
+--relate writes the link onto both notes (suspended ones included) and
+generates the diffs at once. --unrelate removes the link from both notes; when
+editing the field in Anki, remove it from both notes too, or the next run adds
+it back. A note whose Related Words lists a word its Connections JSON has no
+diff for is regenerated on the next run, whether or not it is due.
 
 Work is done a little at a time: the script starts from unsuspended notes with a
 card that is overdue, due today, or due in the next UPCOMING_DAYS days - those
@@ -63,15 +80,18 @@ the back, in Connections HTML.
 
 Both rendered fields are refreshed on every run for every note with current
 Connections JSON. Connections HTML marks which related words are in the active
-deck, and synonyms and antonyms are shown from both sides, so it changes as the
-deck grows without needing any model call.
+deck, and synonyms, antonyms and related words are shown from both sides, so it
+changes as the deck grows without needing any model call. A word linked by hand
+is shown only under "Related words", not again as a synonym or antonym.
 """
 
 import argparse
+import html
 import json
 import re
 import sys
 from collections import defaultdict
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -97,6 +117,7 @@ NOTE_TYPE = "TOCFL"
 CONNECTIONS_JSON_FIELD = "Connections JSON"
 CONNECTIONS_HTML_FIELD = "Connections HTML"
 MEANING_HINT_FIELD = "Meaning Hint"
+RELATED_WORDS_FIELD = "Related Words"
 SCHEMA_VERSION = 4
 
 # A note is a single word (and so gets connections) when its main form is at
@@ -111,6 +132,10 @@ CJK_PATTERN = re.compile(r"[㐀-鿿]")
 ZHUYIN_PATTERN = re.compile(r"[ㄅ-ㄯˇˋˊ˙]")
 LATIN_WORD_PATTERN = re.compile(r"[A-Za-z]{3,}")
 HTML_TAG_PATTERN = re.compile(r"<[^>]+>")
+# Words in the Related Words field are separated by commas (full-width too),
+# enumeration commas, semicolons or whitespace
+RELATED_WORDS_SEPARATOR_PATTERN = re.compile(r"[,\uff0c\u3001;\uff1b\s]+")
+RELATED_WORDS_SEPARATOR = ", "
 # A CC-CEDICT classifier list, e.g. "CL:輛|辆[liang4],台|台[tai2]"
 CEDICT_CLASSIFIERS_PATTERN = re.compile(r"CL:([^/<\n]+)")
 CEDICT_CLASSIFIER_PATTERN = re.compile(r"([㐀-鿿]+)(?:\|[㐀-鿿]+)?\[")
@@ -171,6 +196,8 @@ class Connections(TypedDict):
     register: str
     region: Region
     pairs_with: list[Pairing]
+    related: NotRequired[list[WordDiff]]
+    """A diff for each word of the note's Related Words field."""
     pinyin: NotRequired[dict[str, str]]
     """The model's pinyin of related words that have none elsewhere."""
 
@@ -190,6 +217,8 @@ class DeckWord:
     pos_codes: tuple[str, ...]
     meaning: str
     cedict_measure_words: tuple[str, ...]
+    related_words: list[str]
+    """The Related Words field: words linked to this one by hand."""
     connections_json: str
     connections_html: str
     meaning_hint: str
@@ -280,6 +309,25 @@ def extract_cedict_measure_words(note: AnkiNoteInfo) -> tuple[str, ...]:
     return tuple(measure_words)
 
 
+def parse_related_words(value: str, where: str) -> list[str]:
+    """
+    Split a Related Words field into its words, in order and without duplicates.
+    The field may hold HTML from the Anki editor (<br>, &nbsp;).
+
+    Raises:
+        ValueError: If an entry is not a Chinese word
+    """
+    words: list[str] = []
+    for token in RELATED_WORDS_SEPARATOR_PATTERN.split(html.unescape(strip_html(value))):
+        if not token:
+            continue
+        if not all(CJK_PATTERN.match(char) for char in token):
+            raise ValueError(f'{where}: "{RELATED_WORDS_FIELD}" holds {token!r}, which is not a Chinese word; separate words with commas')
+        if token not in words:
+            words.append(token)
+    return words
+
+
 def load_deck_words() -> list[DeckWord]:
     """
     Load the unsuspended TOCFL notes: the active deck.
@@ -292,7 +340,7 @@ def load_deck_words() -> list[DeckWord]:
 
     words: list[DeckWord] = []
     for note in iter_notes_info(note_ids):
-        for field_name in (CONNECTIONS_JSON_FIELD, CONNECTIONS_HTML_FIELD, MEANING_HINT_FIELD):
+        for field_name in (CONNECTIONS_JSON_FIELD, CONNECTIONS_HTML_FIELD, MEANING_HINT_FIELD, RELATED_WORDS_FIELD):
             if field_name not in note["fields"]:
                 raise ValueError(f'Note type {NOTE_TYPE} has no "{field_name}" field')
 
@@ -301,16 +349,19 @@ def load_deck_words() -> list[DeckWord]:
             continue
 
         spellings, alternatives = parse_variants(note, traditional_forms)
+        forms = frozenset(traditional_forms + spellings)
+        related_words = parse_related_words(get_field_value(note, RELATED_WORDS_FIELD), f"Note {note['noteId']}")
         words.append(
             DeckWord(
                 note_id=note["noteId"],
                 word=traditional_forms[0],
-                forms=frozenset(traditional_forms + spellings),
+                forms=forms,
                 alternatives=tuple(alternatives),
                 pinyin=get_field_value(note, "Pinyin"),
                 pos_codes=tuple(code.strip() for code in get_field_value(note, "POS").split("/") if code.strip()),
                 meaning=strip_html(get_field_value(note, "Meaning 2") or get_field_value(note, "Meaning")),
                 cedict_measure_words=extract_cedict_measure_words(note),
+                related_words=[w for w in related_words if w not in forms],
                 connections_json=get_field_value(note, CONNECTIONS_JSON_FIELD),
                 connections_html=get_field_value(note, CONNECTIONS_HTML_FIELD),
                 meaning_hint=get_field_value(note, MEANING_HINT_FIELD),
@@ -341,6 +392,21 @@ def is_single_word(word: DeckWord) -> bool:
     )
 
 
+def current_connections(word: DeckWord) -> Connections | None:
+    """
+    The note's Connections JSON, or None when it is empty or uses an older schema version.
+
+    Raises:
+        json.JSONDecodeError: If the note's Connections JSON is not valid JSON
+    """
+    if not word.connections_json:
+        return None
+    stored = json.loads(word.connections_json)
+    if not isinstance(stored, dict) or stored.get("v") != SCHEMA_VERSION:
+        return None
+    return cast("Connections", stored)
+
+
 def has_current_connections(word: DeckWord) -> bool:
     """
     Whether the note's Connections JSON exists and uses the current schema version.
@@ -348,15 +414,118 @@ def has_current_connections(word: DeckWord) -> bool:
     Raises:
         json.JSONDecodeError: If the note's Connections JSON is not valid JSON
     """
-    if not word.connections_json:
-        return False
-    stored = json.loads(word.connections_json)
-    return isinstance(stored, dict) and stored.get("v") == SCHEMA_VERSION
+    return current_connections(word) is not None
+
+
+def related_words_without_diff(word: DeckWord) -> list[str]:
+    """The words of the note's Related Words field that its Connections JSON has no diff for."""
+    connections = current_connections(word)
+    with_diff = {related["w"] for related in connections.get("related", [])} if connections else set()
+    return [w for w in word.related_words if w not in with_diff]
 
 
 def needs_connections(word: DeckWord) -> bool:
-    """Whether this note should get Connections JSON generated now."""
-    return is_single_word(word) and not has_current_connections(word)
+    """
+    Whether this note should get Connections JSON generated now: it has none of
+    the current schema version, or lacks the diff of a word linked by hand.
+    """
+    return is_single_word(word) and (not has_current_connections(word) or bool(related_words_without_diff(word)))
+
+
+def format_related_words(words: list[str]) -> str:
+    """The value of a Related Words field."""
+    return RELATED_WORDS_SEPARATOR.join(words)
+
+
+def sync_related_words(words: list[DeckWord], deck_index: dict[str, DeckWord], dry_run: bool) -> int:
+    """
+    Make every link of the Related Words fields go both ways: when A lists B
+    and B is in the active deck, add A to B's Related Words.
+
+    Returns:
+        Number of notes whose Related Words changed
+    """
+    changed: dict[int, DeckWord] = {}
+    for word in words:
+        for related in list(word.related_words):
+            other = deck_index.get(related)
+            if other is None or other.note_id == word.note_id or any(w in word.forms for w in other.related_words):
+                continue
+            other.related_words.append(word.word)
+            changed[other.note_id] = other
+    for other in changed.values():
+        value = format_related_words(other.related_words)
+        print(f"Linking back: {other.word} {RELATED_WORDS_FIELD} = {value}")
+        if not dry_run:
+            update_note_fields(other.note_id, {RELATED_WORDS_FIELD: value})
+    return len(changed)
+
+
+def edit_related_words(word: str, edit: Callable[[list[str]], list[str]], deck_index: dict[str, DeckWord], dry_run: bool) -> bool:
+    """
+    Edit the Related Words field of every TOCFL note of a word: its note in the
+    active deck, and suspended notes whose Traditional field has the word.
+
+    Args:
+        word: The word whose notes to edit
+        edit: Turns a note's related words into the new ones
+        deck_index: Every spelling in the active deck
+        dry_run: Only change the active deck's notes in memory
+
+    Returns:
+        Whether the word has any TOCFL note
+    """
+    found = False
+    entry = deck_index.get(word)
+    if entry is not None:
+        found = True
+        new_words = [w for w in edit(entry.related_words) if w not in entry.forms]
+        if new_words != entry.related_words:
+            entry.related_words = new_words
+            print(f"{entry.word} {RELATED_WORDS_FIELD} = {format_related_words(new_words)}")
+            if not dry_run:
+                update_note_fields(entry.note_id, {RELATED_WORDS_FIELD: format_related_words(new_words)})
+
+    suspended_ids = find_notes_by_query(f'note:{NOTE_TYPE} is:suspended "Traditional:re:(^|/){word}(/|$)"')
+    for note in iter_notes_info(suspended_ids):
+        found = True
+        old_words = parse_related_words(get_field_value(note, RELATED_WORDS_FIELD), f"Note {note['noteId']}")
+        new_words = [w for w in edit(old_words) if w != word]
+        if new_words != old_words:
+            print(f"{word} (suspended) {RELATED_WORDS_FIELD} = {format_related_words(new_words)}")
+            if not dry_run:
+                update_note_fields(note["noteId"], {RELATED_WORDS_FIELD: format_related_words(new_words)})
+    return found
+
+
+def link_words(word: str, others: list[str], link: bool, deck_index: dict[str, DeckWord], dry_run: bool) -> None:
+    """
+    Link a word to other words, or unlink them, on the notes of both sides.
+
+    A word outside the TOCFL notes may be linked too: the link is then only on
+    the first word's note.
+
+    Raises:
+        ValueError: If the first word has no TOCFL note, or is among the others
+    """
+
+    def forms_of(w: str) -> frozenset[str]:
+        entry = deck_index.get(w)
+        return entry.forms if entry is not None else frozenset([w])
+
+    def editor(linked: str) -> Callable[[list[str]], list[str]]:
+        """Adds the linked word to a note's related words, or removes it in any spelling."""
+        forms = forms_of(linked)
+        if link:
+            return lambda words: words if forms & set(words) else [*words, linked]
+        return lambda words: [w for w in words if w not in forms]
+
+    if forms_of(word) & set(others):
+        raise ValueError(f"Cannot link {word} to itself")
+    for other in others:
+        if not edit_related_words(word, editor(other), deck_index, dry_run):
+            raise ValueError(f"No {NOTE_TYPE} note has the word {word}")
+        edit_related_words(other, editor(word), deck_index, dry_run)
 
 
 def extract_glosses(meaning: str) -> set[str]:
@@ -427,12 +596,13 @@ class RelationFinder:
 
     def related_active_words(self, word: DeckWord) -> list[DeckWord]:
         """
-        Active single words related to a word: its moedict synonyms and antonyms
-        first, then the words sharing one of its English glosses.
+        Active single words related to a word: the words linked to it by hand
+        first, then its moedict synonyms and antonyms, then the words sharing one
+        of its English glosses.
         """
         synonyms, antonyms = self.candidates(word)
         related: dict[int, DeckWord] = {}
-        for candidate in synonyms + antonyms:
+        for candidate in [*word.related_words, *synonyms, *antonyms]:
             entry = self.deck_index.get(candidate)
             if entry is not None and is_single_word(entry):
                 related[entry.note_id] = entry
@@ -479,8 +649,9 @@ def build_groups(start_words: list[DeckWord], finder: RelationFinder) -> list[Gr
     Group each starting word with its related words.
 
     A starting word's related words join it as targets (up to MAX_GROUP_TARGETS
-    in total): first those that still need connections, then those that already
-    have them, which are regenerated to take the starting word into account. The
+    in total): first the words linked to it by hand, then those that still need
+    connections, then those that already have them, which are regenerated to
+    take the starting word into account. The
     remaining related words are passed as context. Every word is a target of at
     most one group.
     """
@@ -490,8 +661,12 @@ def build_groups(start_words: list[DeckWord], finder: RelationFinder) -> list[Gr
         if start.note_id in assigned:
             continue
         related = finder.related_active_words(start)
+        linked_ids = {entry.note_id for w in start.related_words if (entry := finder.deck_index.get(w)) is not None}
         # sorted() is stable, so each part keeps the relatedness order
-        joining = sorted((word for word in related if word.note_id not in assigned), key=lambda word: not needs_connections(word))
+        joining = sorted(
+            (word for word in related if word.note_id not in assigned),
+            key=lambda word: (word.note_id not in linked_ids, not needs_connections(word)),
+        )
         targets = [start, *joining[: MAX_GROUP_TARGETS - 1]]
         target_ids = {word.note_id for word in targets}
         context = [word for word in related if word.note_id not in target_ids][:MAX_GROUP_CONTEXT]
@@ -511,18 +686,19 @@ For EACH target word return an object:
  "register": "colloquial" | "neutral" | "formal" | "written",
  "region": {"usage": "tw" | "cn" | "both", "equivalents": [{"w": "<word>", "region": "tw" | "cn"}]},
  "pairs_with": [{"w": "<word>", "pattern": "<e.g. 因為…所以…>"}],
+ "related": [{"w": "<word>", "diff": "<how the TARGET word differs from this one>"}],
  "pinyin": {"<word>": "<its pinyin>"}}
 
 Rules:
 - Use Traditional characters and the perspective of Taiwan Mandarin.
 - "hint" is shown on a flashcard that gives the English meaning and asks the learner to recall the
   Chinese target word. In ENGLISH, at most 12 words, it adds what the meaning lacks to pick the target
-  over its near-synonyms among the target and context words (陰天: "fully overcast all day, not just
+  over its near-synonyms among the target, its related_words and the context words (陰天: "fully overcast all day, not just
   partly cloudy"). It MUST NOT contain Chinese characters, pinyin or zhuyin, and MUST NOT translate the
   characters literally or explain their etymology (not "literally hand-washing room"), since that gives
   the answer away. Use "" when no target or context word could be confused with the target, rather
   than restating the meaning.
-- "diff" (of synonyms and antonyms) MUST be written in ENGLISH, at most 25 words. Chinese only for the words themselves, and it
+- "diff" (of synonyms, antonyms and related) MUST be written in ENGLISH, at most 25 words. Chinese only for the words themselves, and it
   names both words in Chinese (never "the target" or "this word"): "陰天 is fully overcast, whereas 多雲 ...".
 - synonyms: at most 5 real near-synonyms. Every other target or context word that is a near-synonym
   of the target MUST be listed before any candidate; use the candidates only for the remaining slots.
@@ -531,13 +707,17 @@ Rules:
 - antonyms: at most 5, and only an opposite a native speaker would name immediately (高興/難過,
   晴天/陰天). Related roles (店員/老闆), loose contrasts (發明/模仿) and rare words are NOT antonyms; when
   unsure, use []. Correlative partners (雖然/但是, 因為/所以) are NOT antonyms; put them in pairs_with.
+- related: exactly one entry for each word in the target's related_words, in the same order, "w"
+  exactly as given, and nothing else ([] when it has none). The learner linked these words because
+  they associate or confuse them, even when they are not synonyms; the diff says how the two differ in
+  meaning and use. Never list a related word in synonyms or antonyms as well.
 - measure_words: the common Taiwan measure words of a noun; [] for other parts of speech.
 - region.equivalents: only a well-established regional pair - a DIFFERENT word with the same meaning
   used in the other region (計程車 tw vs 出租車 cn, 公車 tw vs 公交車 cn). A simplified spelling of the
   same word is NOT an equivalent. When unsure, or when usage is "both", use [].
 - pairs_with: fixed correlative pairings only; "w" is a single word (先 for 先…然後…).
 - pinyin: the Taiwan pronunciation, in pinyin with tone marks, of every word listed in synonyms,
-  antonyms, measure_words and region.equivalents.
+  antonyms, related, measure_words and region.equivalents.
 - Never list spelling variants of the target word. Empty lists are fine.
 - Proper nouns (places, people, countries, organizations: 嘉義市, 伊斯坦堡) and literal phrases whose
   meaning is just the sum of their words (一些花, 很多人) have nothing worth contrasting: give them an
@@ -558,6 +738,7 @@ def build_prompt(group: Group, finder: RelationFinder) -> str:
             "meaning": word.meaning[:MAX_MEANING_LENGTH],
             "synonym_candidates": synonyms,
             "antonym_candidates": antonyms,
+            "related_words": word.related_words,
             "dictionary_measure_words": list(word.cedict_measure_words),
         }
         target_lines.append(json.dumps({key: value for key, value in entry.items() if value}, ensure_ascii=False))
@@ -621,12 +802,14 @@ def clean_connections(item: object, target: DeckWord, group_words: list[DeckWord
     """
     Validate one word's connections from the model reply, and remove what the
     prompt rules forbid but models still produce: the word's own spellings,
+    words linked by hand listed again as synonyms or antonyms,
     correlative partners listed as antonyms, simplified spellings listed as
     regional equivalents, and lists over their size limit. The model's pinyin
     is kept only for listed words whose pinyin no other source has.
 
     Raises:
-        ValueError: If the reply's structure is wrong, a diff is not in English,
+        ValueError: If the reply's structure is wrong, a related word lacks a
+            diff, a diff is not in English,
             the hint is too long or would give a word away, or a pinyin is not
             in pinyin
     """
@@ -656,7 +839,21 @@ def clean_connections(item: object, target: DeckWord, group_words: list[DeckWord
             cleaned.append({"w": w, "diff": diff})
         return cleaned
 
-    synonyms = clean_word_diffs("synonyms", set(target.forms))[:MAX_SYNONYMS]
+    # Every diff of the Related Words field is required; the words linked by
+    # hand (in any spelling) are shown only there, never as synonyms or antonyms
+    related: list[WordDiff] = []
+    linked_forms: set[str] = set()
+    if target.related_words:
+        related_diffs = {r["w"]: r for r in clean_word_diffs("related", set(target.forms))}
+        missing = [w for w in target.related_words if w not in related_diffs]
+        if missing:
+            raise ValueError(f"{where}: the related words {missing} have no diff")
+        related = [related_diffs[w] for w in target.related_words]
+        for w in target.related_words:
+            entry = pinyin_lookup.deck_index.get(w)
+            linked_forms |= entry.forms if entry is not None else {w}
+
+    synonyms = clean_word_diffs("synonyms", set(target.forms) | linked_forms)[:MAX_SYNONYMS]
 
     pairs_with: list[Pairing] = []
     for pairing in require(item, "pairs_with", list, where):
@@ -665,7 +862,9 @@ def clean_connections(item: object, target: DeckWord, group_words: list[DeckWord
         if w and pattern and w not in target.forms and "…" not in w and "..." not in w:
             pairs_with.append({"w": w, "pattern": pattern})
 
-    antonyms = clean_word_diffs("antonyms", set(target.forms) | {s["w"] for s in synonyms} | {p["w"] for p in pairs_with})[:MAX_ANTONYMS]
+    antonyms = clean_word_diffs("antonyms", set(target.forms) | linked_forms | {s["w"] for s in synonyms} | {p["w"] for p in pairs_with})[
+        :MAX_ANTONYMS
+    ]
 
     measure_words: list[str] = []
     for measure_word in require(item, "measure_words", list, where):
@@ -695,7 +894,13 @@ def clean_connections(item: object, target: DeckWord, group_words: list[DeckWord
             equivalents.append({"w": w, "region": equivalent_region})
 
     suggested_pinyin = cast("dict[str, object]", require(item, "pinyin", dict, where))
-    listed_words = [*(s["w"] for s in synonyms), *(a["w"] for a in antonyms), *measure_words, *(e["w"] for e in equivalents)]
+    listed_words = [
+        *(s["w"] for s in synonyms),
+        *(a["w"] for a in antonyms),
+        *(r["w"] for r in related),
+        *measure_words,
+        *(e["w"] for e in equivalents),
+    ]
     pinyin: dict[str, str] = {}
     for w in listed_words:
         reading = suggested_pinyin.get(w)
@@ -715,6 +920,8 @@ def clean_connections(item: object, target: DeckWord, group_words: list[DeckWord
         "region": {"usage": usage, "equivalents": equivalents},
         "pairs_with": pairs_with,
     }
+    if related:
+        connections["related"] = related
     if pinyin:
         connections["pinyin"] = pinyin
     return connections
@@ -836,10 +1043,18 @@ def format_entry(word: str, deck_index: dict[str, DeckWord], pinyin: str | None,
     return f'{word_line}<br><span style="{explanation_style}">{escape_html(explanation)}</span>'
 
 
+def canonical_word(word: str, deck_index: dict[str, DeckWord]) -> str:
+    """The main form of a word in the active deck (台灣 for 臺灣), or the word itself."""
+    entry = deck_index.get(word)
+    return entry.word if entry is not None else word
+
+
 def render_connections_html(
     connections: Connections,
+    related_words: list[str],
     extra_synonyms: list[WordDiff],
     extra_antonyms: list[WordDiff],
+    extra_related: list[WordDiff],
     deck_index: dict[str, DeckWord],
     pinyin_lookup: PinyinLookup,
 ) -> str:
@@ -850,9 +1065,12 @@ def render_connections_html(
 
     Args:
         connections: The note's connections
+        related_words: The note's Related Words field, linked by hand
         extra_synonyms: Words that list this word as their synonym, with their
             diff; shown when this word's own connections do not list them back
         extra_antonyms: Words that list this word as their antonym, likewise
+        extra_related: Words whose connections have a diff for this word as a
+            related word; used when this word's own connections lack the diff
         deck_index: Every spelling in the active deck, to mark learned words
         pinyin_lookup: Finds the pinyin shown after each related word
     """
@@ -862,10 +1080,15 @@ def render_connections_html(
     def entry(word: str, explanation: str = "") -> str:
         return format_entry(word, deck_index, pinyin_lookup.find_or_suggested(word, suggested_pinyin), explanation)
 
+    linked = {canonical_word(w, deck_index) for w in related_words}
+
     def word_diff_lines(own: list[WordDiff], extra: list[WordDiff]) -> list[str]:
-        """One entry per related word, with its diff below it, the learned words first."""
-        merged = list(own)
-        merged += [e for e in extra if all(m["w"] != e["w"] for m in merged)]
+        """
+        One entry per related word, with its diff below it, the learned words
+        first. Words linked by hand are left to the Related words section.
+        """
+        merged = [related for related in own if canonical_word(related["w"], deck_index) not in linked]
+        merged += [e for e in extra if all(m["w"] != e["w"] for m in merged) and canonical_word(e["w"], deck_index) not in linked]
         merged.sort(key=lambda related: not is_learned(related["w"], deck_index))
         return [entry(related["w"], related["diff"]) for related in merged]
 
@@ -876,6 +1099,14 @@ def render_connections_html(
     antonym_lines = word_diff_lines(connections["antonyms"], extra_antonyms)
     if antonym_lines:
         sections.append(["Opposites", *antonym_lines])
+
+    # The field decides which words are shown; a diff comes from this word's
+    # connections, else from the other word's (a diff names both words)
+    diffs = {canonical_word(e["w"], deck_index): e["diff"] for e in extra_related}
+    diffs |= {canonical_word(r["w"], deck_index): r["diff"] for r in connections.get("related", [])}
+    related_lines = [entry(w, diffs.get(canonical_word(w, deck_index), "")) for w in learned_first(related_words, deck_index)]
+    if related_lines:
+        sections.append(["Related words", *related_lines])
 
     if connections["pairs_with"]:
         sections.append(["Pairs with", ", ".join(escape_html(p["pattern"]) for p in connections["pairs_with"])])
@@ -913,11 +1144,14 @@ def render_all(words: list[DeckWord], deck_index: dict[str, DeckWord], pinyin_lo
     with_connections = [word for word in words if has_current_connections(word)]
     parsed: dict[int, Connections] = {word.note_id: json.loads(word.connections_json) for word in with_connections}
 
-    # Both relations are symmetric: show B on A's card when only B's connections
+    # All relations are symmetric: show B on A's card when only B's connections
     # list A. A diff names both words, so it reads correctly from either side.
     listed_as_synonym_by: dict[str, list[WordDiff]] = defaultdict(list)
     listed_as_antonym_by: dict[str, list[WordDiff]] = defaultdict(list)
+    listed_as_related_by: dict[str, list[WordDiff]] = defaultdict(list)
     for word in with_connections:
+        for related in parsed[word.note_id].get("related", []):
+            listed_as_related_by[related["w"]].append({"w": word.word, "diff": related["diff"]})
         for synonym in parsed[word.note_id]["synonyms"]:
             listed_as_synonym_by[synonym["w"]].append({"w": word.word, "diff": synonym["diff"]})
         for antonym in parsed[word.note_id]["antonyms"]:
@@ -928,7 +1162,10 @@ def render_all(words: list[DeckWord], deck_index: dict[str, DeckWord], pinyin_lo
         forms = sorted(word.forms)
         extra_synonyms = [s for form in forms for s in listed_as_synonym_by.get(form, [])]
         extra_antonyms = [w for form in forms for w in listed_as_antonym_by.get(form, [])]
-        connections_html = render_connections_html(parsed[word.note_id], extra_synonyms, extra_antonyms, deck_index, pinyin_lookup)
+        extra_related = [r for form in forms for r in listed_as_related_by.get(form, [])]
+        connections_html = render_connections_html(
+            parsed[word.note_id], word.related_words, extra_synonyms, extra_antonyms, extra_related, deck_index, pinyin_lookup
+        )
         rendered = {
             CONNECTIONS_HTML_FIELD: connections_html,
             MEANING_HINT_FIELD: escape_html(parsed[word.note_id]["hint"]),
@@ -945,10 +1182,12 @@ def render_all(words: list[DeckWord], deck_index: dict[str, DeckWord], pinyin_lo
 
 def select_start_words(args: argparse.Namespace, words: list[DeckWord]) -> list[DeckWord]:
     """
-    Pick the words to start groups from: the given words, or the notes with a
-    card due now (overdue or today) or within UPCOMING_DAYS days. The due-now
-    notes come first, in the order their first card comes up in Anki's review
-    queue, then the upcoming ones, likewise ordered.
+    Pick the words to start groups from. The words whose Related Words field
+    lists a word without a diff always come first, whether or not they are due.
+    Then come the given words, or (without --word, --relate or --unrelate) the
+    notes with a card due now (overdue or today) or within UPCOMING_DAYS days.
+    The due-now notes come first, in the order their first card comes up in
+    Anki's review queue, then the upcoming ones, likewise ordered.
 
     With --force, a --word is regenerated even when its connections are current.
 
@@ -956,6 +1195,16 @@ def select_start_words(args: argparse.Namespace, words: list[DeckWord]) -> list[
         ValueError: If a --word is not an active single word that needs
             connections (or, with --force, not an active single word)
     """
+    linked = [word for word in words if is_single_word(word) and related_words_without_diff(word)]
+    if linked:
+        print(f"{len(linked)} word(s) lack the diff of a word in their {RELATED_WORDS_FIELD}: {' '.join(word.word for word in linked)}")
+
+    def with_linked(start_words: list[DeckWord]) -> list[DeckWord]:
+        return list({word.note_id: word for word in [*linked, *start_words]}.values())
+
+    if args.relate or args.unrelate:
+        return linked
+
     if args.word:
         start_words: list[DeckWord] = []
         for requested in args.word:
@@ -973,7 +1222,7 @@ def select_start_words(args: argparse.Namespace, words: list[DeckWord]) -> list[
                         f"{requested} is not a single word, or its {CONNECTIONS_JSON_FIELD} is up to date (use --force to regenerate it)"
                     )
             start_words.extend(needing)
-        return start_words
+        return with_linked(start_words)
 
     due_note_ids = find_note_ids_in_upcoming_order(f"note:{NOTE_TYPE} -is:suspended", UPCOMING_DAYS)
     words_by_note = {word.note_id: word for word in words}
@@ -985,7 +1234,7 @@ def select_start_words(args: argparse.Namespace, words: list[DeckWord]) -> list[
     print(f"In review order: {' '.join(word.word for word in start_words[:10])}{' ...' if len(start_words) > 10 else ''}")
     if args.limit is not None:
         start_words = start_words[: args.limit]
-    return start_words
+    return with_linked(start_words)
 
 
 def parse_args() -> argparse.Namespace:
@@ -998,9 +1247,25 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--force", action="store_true", help="With --word, regenerate the words even when their Connections JSON is up to date"
     )
+    links = parser.add_mutually_exclusive_group()
+    links.add_argument(
+        "--relate",
+        nargs="+",
+        metavar="WORD",
+        help=f"Link the first word to the other words in {RELATED_WORDS_FIELD} (on both sides), and generate their diffs",
+    )
+    links.add_argument(
+        "--unrelate", nargs="+", metavar="WORD", help=f"Remove the links of the first word to the other words from {RELATED_WORDS_FIELD}"
+    )
     args = parser.parse_args()
     if args.force and not args.word:
         parser.error("--force requires --word")
+    for option in ("relate", "unrelate"):
+        value = getattr(args, option)
+        if value is not None and len(value) < 2:
+            parser.error(f"--{option} needs a word and at least one word to link it with")
+        if value is not None and args.word:
+            parser.error(f"--{option} cannot be combined with --word")
     return args
 
 
@@ -1012,6 +1277,12 @@ def main() -> None:
     tocfl_index = load_tocfl_index()
     finder = RelationFinder(deck_index, words, tocfl_index)
     pinyin_lookup = PinyinLookup(deck_index, tocfl_index)
+
+    if args.relate:
+        link_words(args.relate[0], args.relate[1:], True, deck_index, args.dry_run)
+    if args.unrelate:
+        link_words(args.unrelate[0], args.unrelate[1:], False, deck_index, args.dry_run)
+    synced = sync_related_words(words, deck_index, args.dry_run)
 
     start_words = select_start_words(args, words)
     filled = 0
@@ -1025,7 +1296,8 @@ def main() -> None:
 
     rendered = render_all(words, deck_index, pinyin_lookup, args.dry_run)
 
-    print(f"\nFilled {CONNECTIONS_JSON_FIELD} on {filled} note(s)")
+    print(f"\nLinked back {RELATED_WORDS_FIELD} on {synced} note(s)")
+    print(f"Filled {CONNECTIONS_JSON_FIELD} on {filled} note(s)")
     print(f"Refreshed {CONNECTIONS_HTML_FIELD} and {MEANING_HINT_FIELD} on {rendered} note(s)")
     if args.dry_run:
         print("(DRY RUN - no changes were made)")

@@ -91,6 +91,10 @@ export default defineConfig(({ mode }) => ({
     ],
   },
   server: {
+    // Bind to an explicit address: the default "localhost" resolves to either
+    // 127.0.0.1 or ::1 depending on the OS resolver, and the Anki card
+    // template (anki/local-media/front-template.html) hardcodes this address.
+    host: "127.0.0.1",
     fs: {
       // Allow serving files from outside the project root for dev tools
       allow: [".."],

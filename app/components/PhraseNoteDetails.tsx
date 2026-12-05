@@ -201,13 +201,11 @@ export const PhraseNoteDetails: React.FC<{
         )}
       </div>
 
-      {phrase.connections && (
-        <PhraseConnectionsSection
-          phrase={phrase}
-          connections={phrase.connections}
-          phrases={phrases}
-        />
-      )}
+      <PhraseConnectionsSection
+        phrase={phrase}
+        connections={phrase.connections}
+        phrases={phrases}
+      />
 
       {phrase.sentenceCloze && <ClozeSentence cloze={phrase.sentenceCloze} />}
 

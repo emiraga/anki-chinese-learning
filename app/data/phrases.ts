@@ -5,6 +5,7 @@ import { diacriticToNumber, removeTone } from "pinyin-tools";
 import { useSettings } from "~/settings/SettingsContext";
 import { expandArabicNumerals } from "~/utils/chinese_numerals";
 import type { PinyinType } from "~/utils/pinyin";
+import { parseRelatedWords, RELATED_WORDS_FIELD } from "./related_words";
 import type { InvalidDataRecord } from "./types";
 
 export type PhraseExample = {
@@ -45,6 +46,8 @@ export type PhraseConnections = {
     equivalents: { w: string; region: ConnectionsRegion }[];
   };
   pairsWith: { w: string; pattern: string }[];
+  // A diff for each word of the note's "Related Words" field
+  related: WordDiff[];
 };
 
 // A run of text in an Anki cloze field: plain text, or a cloze deletion with
@@ -97,6 +100,9 @@ export type PhraseType = {
   partOfSpeech?: string;
   examples?: PhraseExamplesByPos;
   connections?: PhraseConnections;
+  // The "Related Words" field: words linked to this one by hand. Undefined for
+  // note types without the field.
+  relatedWords?: string[];
   pinyin: string;
   zhuyin?: string;
   tags: string[];
@@ -312,6 +318,10 @@ function parseConnectionsJson(
         pattern: asString(o["pattern"], `pairs_with[${i}].pattern`),
       };
     }),
+    related:
+      parsed["related"] === undefined
+        ? []
+        : asWordDiffs(parsed["related"], "related"),
   };
 }
 
@@ -350,6 +360,13 @@ export function phraseFromNote(note: NoteInfo): PhraseType {
       note.fields["Connections JSON"]?.value,
       note.noteId,
     ),
+    relatedWords:
+      note.fields[RELATED_WORDS_FIELD] === undefined
+        ? undefined
+        : parseRelatedWords(
+            note.fields[RELATED_WORDS_FIELD].value,
+            note.noteId,
+          ),
     pinyin,
     zhuyin: note.fields["Zhuyin"]?.value,
     tags: note.tags,

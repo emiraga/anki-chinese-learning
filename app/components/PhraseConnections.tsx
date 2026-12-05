@@ -1,4 +1,5 @@
-import { Link } from "react-router";
+import { useState } from "react";
+import { Link, useOutletContext } from "react-router";
 import {
   CONNECTIONS_REGIONS,
   phraseForms,
@@ -6,6 +7,8 @@ import {
   type PhraseType,
   type WordDiff,
 } from "~/data/phrases";
+import { isChineseWord, setWordsRelated } from "~/data/related_words";
+import type { OutletContext } from "~/data/types";
 import { PhraseLink } from "./Phrase";
 
 type PhrasesByForm = Map<string, PhraseType>;
@@ -104,6 +107,105 @@ const WordDiffList: React.FC<{
   </ul>
 );
 
+/** The main form of a word in the loaded phrases (台灣 for 臺灣), or the word itself. */
+function canonicalWord(word: string, phrasesByForm: PhrasesByForm): string {
+  const phrase = phrasesByForm.get(word);
+  return phrase === undefined ? word : phraseForms(phrase)[0];
+}
+
+/**
+ * The words linked to a phrase by hand, each with its diff and a button that
+ * unlinks it, and an input that links another word. Changes are written to the
+ * "Related Words" field of both notes; fill_connections_field.py generates the
+ * diffs of new links on its next run.
+ */
+const RelatedWordsEditor: React.FC<{
+  word: string;
+  related: WordDiff[];
+  phrasesByForm: PhrasesByForm;
+}> = ({ word, related, phrasesByForm }) => {
+  const { reload } = useOutletContext<OutletContext>();
+  const [newWord, setNewWord] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const change = async (other: string, link: boolean) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await setWordsRelated(word, other, link);
+      setNewWord("");
+      reload();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const trimmed = newWord.trim();
+  return (
+    <div className="space-y-2">
+      {related.length > 0 && (
+        <ul className="space-y-2">
+          {learnedFirst(related, (r) => r.w, phrasesByForm).map((r) => (
+            <li key={r.w}>
+              <RelatedWord word={r.w} phrasesByForm={phrasesByForm} />
+              <button
+                type="button"
+                title={`Unlink ${r.w}`}
+                disabled={busy}
+                onClick={() => change(r.w, false)}
+                className="ml-2 px-1.5 rounded text-xs text-gray-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950 disabled:opacity-50"
+              >
+                ✕
+              </button>
+              <div
+                className={
+                  phrasesByForm.has(r.w)
+                    ? "text-gray-700 dark:text-gray-300"
+                    : "text-gray-400 dark:text-gray-500"
+                }
+              >
+                {r.diff || (
+                  <span className="italic">
+                    No explanation yet: run fill_connections_field.py
+                  </span>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form
+        className="flex items-center gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (isChineseWord(trimmed)) {
+            void change(trimmed, true);
+          }
+        }}
+      >
+        <input
+          value={newWord}
+          onChange={(e) => setNewWord(e.target.value)}
+          placeholder="Add related word"
+          disabled={busy}
+          className="w-40 px-2 py-0.5 rounded border border-gray-300 dark:border-gray-600 bg-transparent font-serif"
+        />
+        <button
+          type="submit"
+          disabled={busy || !isChineseWord(trimmed)}
+          className="px-2 py-0.5 rounded bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 text-sm hover:bg-blue-200 dark:hover:bg-blue-800 disabled:opacity-50"
+        >
+          {busy ? "Saving..." : "Link"}
+        </button>
+      </form>
+      {error && <div className="text-sm text-red-600">{error}</div>}
+    </div>
+  );
+};
+
 const Section: React.FC<{ title: string; children: React.ReactNode }> = ({
   title,
   children,
@@ -118,23 +220,44 @@ const Section: React.FC<{ title: string; children: React.ReactNode }> = ({
 
 /**
  * Show a phrase's "Connections JSON": its meaning hint, similar words with how
- * they differ, opposites, correlative pairings, measure words, regional
- * equivalents and register.
+ * they differ, opposites, words linked by hand, correlative pairings, measure
+ * words, regional equivalents and register.
  *
- * Synonyms and antonyms are symmetric, so words whose own connections list
- * this phrase are shown too, as on the Anki card.
+ * All relations are symmetric, so words whose own connections list this
+ * phrase are shown too, as on the Anki card. A word linked by hand ("Related
+ * Words") is shown only under Related words.
  */
 export const PhraseConnectionsSection: React.FC<{
   phrase: PhraseType;
-  connections: PhraseConnections;
+  connections?: PhraseConnections;
   phrases: PhraseType[];
-}> = ({ phrase, connections, phrases }) => {
+}> = ({ phrase, connections: storedConnections, phrases }) => {
+  if (storedConnections === undefined && phrase.relatedWords === undefined) {
+    return null;
+  }
+  const connections: PhraseConnections = storedConnections ?? {
+    hint: "",
+    synonyms: [],
+    antonyms: [],
+    measureWords: [],
+    register: "neutral",
+    region: { usage: "both", equivalents: [] },
+    pairsWith: [],
+    related: [],
+  };
+  const relatedWords = phrase.relatedWords ?? [];
   const phrasesByForm = buildPhrasesByForm(phrases);
   const forms = new Set(phraseForms(phrase));
+  const linked = new Set(
+    relatedWords.map((w) => canonicalWord(w, phrasesByForm)),
+  );
+  const notLinked = (related: WordDiff) =>
+    !linked.has(canonicalWord(related.w, phrasesByForm));
 
   // A diff names both words, so it reads correctly from either side
-  const synonyms = [...connections.synonyms];
-  const antonyms = [...connections.antonyms];
+  const synonyms = connections.synonyms.filter(notLinked);
+  const antonyms = connections.antonyms.filter(notLinked);
+  const relatedDiffs = new Map<string, string>();
   for (const other of phrases) {
     if (other.connections === undefined || other.noteId === phrase.noteId) {
       continue;
@@ -142,14 +265,31 @@ export const PhraseConnectionsSection: React.FC<{
     const otherWord = phraseForms(other)[0];
     const addListedBy = (listed: WordDiff[], into: WordDiff[]) => {
       for (const related of listed) {
-        if (forms.has(related.w) && into.every((r) => r.w !== otherWord)) {
+        if (
+          forms.has(related.w) &&
+          into.every((r) => r.w !== otherWord) &&
+          !linked.has(otherWord)
+        ) {
           into.push({ w: otherWord, diff: related.diff });
         }
       }
     };
     addListedBy(other.connections.synonyms, synonyms);
     addListedBy(other.connections.antonyms, antonyms);
+    for (const related of other.connections.related) {
+      if (forms.has(related.w)) {
+        relatedDiffs.set(otherWord, related.diff);
+      }
+    }
   }
+  for (const related of connections.related) {
+    relatedDiffs.set(canonicalWord(related.w, phrasesByForm), related.diff);
+  }
+  // The field decides which words are shown; the diff comes from either side
+  const related = relatedWords.map((w) => ({
+    w,
+    diff: relatedDiffs.get(canonicalWord(w, phrasesByForm)) ?? "",
+  }));
 
   const { region } = connections;
   const equivalents = learnedFirst(
@@ -159,6 +299,7 @@ export const PhraseConnectionsSection: React.FC<{
   );
 
   const hasSections =
+    phrase.relatedWords !== undefined ||
     synonyms.length > 0 ||
     antonyms.length > 0 ||
     connections.pairsWith.length > 0 ||
@@ -190,6 +331,16 @@ export const PhraseConnectionsSection: React.FC<{
         {antonyms.length > 0 && (
           <Section title="Opposites">
             <WordDiffList words={antonyms} phrasesByForm={phrasesByForm} />
+          </Section>
+        )}
+
+        {phrase.relatedWords !== undefined && (
+          <Section title="Related words">
+            <RelatedWordsEditor
+              word={phraseForms(phrase)[0]}
+              related={related}
+              phrasesByForm={phrasesByForm}
+            />
           </Section>
         )}
 

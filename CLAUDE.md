@@ -47,7 +47,7 @@ The `LocalMediaClips` Anki note type (`anki/local-media/`) plays video/audio
 clips that live outside the repository. The dev server serves them - there is no
 separate media server:
 
-- Mounted at `http://[::1]:5173/local-media/<RelativeFilePath>` by
+- Mounted at `http://127.0.0.1:5173/local-media/<RelativeFilePath>` by
   `vite_serve_media.ts` (dev server only).
 - The directory is set with the `MEDIA_DIR` env var, inline
   (`MEDIA_DIR="~/clips" yarn dev`) or in `.env`. The default is in
