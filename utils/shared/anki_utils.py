@@ -594,6 +594,23 @@ def store_media_file(filename: str, data: bytes) -> str:
     return stored
 
 
+def retrieve_media_file(filename: str) -> bytes | None:
+    """
+    Read a file from Anki's media collection.
+
+    Args:
+        filename: Name of the file in Anki's media folder
+
+    Returns:
+        The raw file contents, or None when the file does not exist
+    """
+    response = anki_connect_request("retrieveMediaFile", {"filename": filename})
+    encoded = response.get("result")
+    if not encoded:
+        return None
+    return base64.b64decode(encoded)
+
+
 def update_note_audio_field(note_id: int, audio_filename: str, field_name: str = "Audio") -> None:
     """
     Update an audio field of a note with a [sound:...] tag.

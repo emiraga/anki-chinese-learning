@@ -6,6 +6,7 @@ set -e
 ./utils/hanzi/fill_hanzi_chars.py
 ./utils/hanzi/process_simplified_cards.py
 ./utils/hanzi/connect_dots_notes.py
+./utils/hanzi/upload_known_chars.py
 
 ./utils/hanzi/fill_props_field.py
 ./utils/hanzi/fill_connections_field.py --limit 40

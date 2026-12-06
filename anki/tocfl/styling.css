@@ -64,6 +64,10 @@ code#typeans {
 
 .cloze { color: #1a73e8; font-weight: bold; }
 
+/* Characters in the cloze sentence that are not known yet (see _known_chars.js). */
+.unknown-char { color: #d9480f; }
+.card.nightMode .unknown-char { color: #ffa94d; }
+
 .cloze-len {
   margin-top: 0.4em;
   margin-bottom: 0.4em;

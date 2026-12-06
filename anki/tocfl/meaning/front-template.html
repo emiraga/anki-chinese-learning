@@ -72,8 +72,68 @@
 
     document.getElementById("len").textContent = counts.join(" ");
 
-    fitClozeToWidth(document.getElementById("out"));
+    var out = document.getElementById("out");
+    fitClozeToWidth(out);
+    loadKnownChars(function (known) {
+      markUnknownChars(out, known);
+    });
   })();
+
+  // `_known_chars.js` (uploaded by utils/hanzi/upload_known_chars.py) sets
+  // window.KNOWN_CHARS. The timestamp makes the webview fetch the current file
+  // instead of a cached copy. If the file is missing, nothing gets marked.
+  function loadKnownChars(callback) {
+    var el = document.createElement("script");
+    el.src = "_known_chars.js?v=" + Date.now();
+    el.onload = function () {
+      el.remove();
+      if (typeof window.KNOWN_CHARS === "string") {
+        callback(new Set(Array.from(window.KNOWN_CHARS)));
+      }
+    };
+    el.onerror = function () {
+      el.remove();
+    };
+    document.head.appendChild(el);
+  }
+
+  // Wrap every Chinese character not in `known` in <span class="unknown-char">.
+  // Works on text nodes so the HTML of the sentence stays intact; the cloze
+  // placeholder is skipped.
+  function markUnknownChars(root, known) {
+    var han = /\p{Script=Han}/u;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (node) {
+        return node.parentElement.closest(".cloze")
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    var nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+
+    nodes.forEach(function (node) {
+      var chars = Array.from(node.nodeValue);
+      if (!chars.some(function (c) { return han.test(c) && !known.has(c); })) return;
+
+      var frag = document.createDocumentFragment();
+      var plain = "";
+      chars.forEach(function (c) {
+        if (han.test(c) && !known.has(c)) {
+          if (plain) frag.appendChild(document.createTextNode(plain));
+          plain = "";
+          var span = document.createElement("span");
+          span.className = "unknown-char";
+          span.textContent = c;
+          frag.appendChild(span);
+        } else {
+          plain += c;
+        }
+      });
+      if (plain) frag.appendChild(document.createTextNode(plain));
+      node.parentNode.replaceChild(frag, node);
+    });
+  }
 
   // Grow the sentence so it fills the line on wide screens. The stylesheet
   // font size is the minimum: if the sentence does not fit on one line at
