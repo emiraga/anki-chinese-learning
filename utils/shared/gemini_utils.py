@@ -4,11 +4,19 @@ Shared utilities for Google Gemini API interactions.
 This module provides a common interface for working with the Google Gemini API.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import time
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from google.genai import Client as GeminiClient
+    from google.genai.types import GenerateContentConfigDict
+else:
+    GeminiClient = object
 
 from .google_credentials import GEMINI_API_KEY_PATH, GOOGLE_CREDENTIALS_PATH, setup_google_credentials
 
@@ -31,37 +39,6 @@ Contrasting near-synonyms is one: in a side-by-side trial the default model
 skipped the words a learner actually confuses (學習 vs 讀書) in favour of rare
 ones, while this model contrasted them.
 """
-
-
-# The google-genai package ships no type information, so the parts of its client
-# that this module uses are described here instead of being imported as `Any`.
-class GeminiResponse(Protocol):
-    """Result of sending a message to a chat."""
-
-    @property
-    def text(self) -> str | None: ...
-
-    @property
-    def candidates(self) -> object: ...
-
-
-class GeminiChat(Protocol):
-    """A chat session created from `GeminiClient.chats`."""
-
-    def send_message(self, message: str) -> GeminiResponse: ...
-
-
-class GeminiChats(Protocol):
-    """The `chats` namespace of a Gemini client."""
-
-    def create(self, *, model: str, config: dict[str, str] | None = None) -> GeminiChat: ...
-
-
-class GeminiClient(Protocol):
-    """A `genai.Client`, narrowed to what this module needs."""
-
-    @property
-    def chats(self) -> GeminiChats: ...
 
 
 def get_gemini_api_key(credentials_path: str | Path | None = None) -> str:
@@ -206,7 +183,7 @@ def create_gemini_client(api_key: str | None = None) -> GeminiClient:
     Raises:
         Exception: If credentials/API key are not found or client creation fails
     """
-    from google import genai  # type: ignore[attr-defined]
+    from google import genai
 
     if api_key is None and _use_vertex_ai():
         project, location = _resolve_vertex_config()
@@ -248,7 +225,7 @@ def gemini_generate(
         raise ValueError("Prompt cannot be empty")
 
     active_client: GeminiClient = client if client is not None else create_gemini_client()
-    config = {"response_mime_type": "application/json"} if json_output else None
+    config: GenerateContentConfigDict | None = {"response_mime_type": "application/json"} if json_output else None
 
     for attempt in range(max_retries):
         try:

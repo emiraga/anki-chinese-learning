@@ -11,6 +11,8 @@ dependencies = [
     "chinese-english-lookup",
     "pypinyin",
     "google-cloud-texttospeech",
+    "google-cloud-translate>=3.15.0",
+    "google-genai",
     "beautifulsoup4",
     "lxml",
     "openpyxl",
