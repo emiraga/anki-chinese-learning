@@ -31,9 +31,15 @@ from pathlib import Path
 
 # Add shared utilities to path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from shared.anki_utils import AnkiReview, find_cards_by_query, get_cards_info, get_reviews_of_cards, set_card_values
+from shared.anki_utils import (
+    MANUAL_REVLOG_TYPE,
+    AnkiReview,
+    find_cards_by_query,
+    get_cards_info,
+    get_reviews_of_cards,
+    set_card_values,
+)
 
-MANUAL_REVLOG_TYPE = 4
 REVIEW_CARD_TYPE = 2
 
 

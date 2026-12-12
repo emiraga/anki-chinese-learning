@@ -89,6 +89,9 @@ def get_field_value(note: AnkiNoteInfo, field_name: str, default: str = "") -> s
 # while one huge request gains little more and makes a single response large.
 ANKI_FETCH_BATCH_SIZE = 1000
 
+# Review-log entry type for manual changes (set due date, forget, ...), see AnkiReview.
+MANUAL_REVLOG_TYPE = 4
+
 
 def anki_connect_request(action: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     """

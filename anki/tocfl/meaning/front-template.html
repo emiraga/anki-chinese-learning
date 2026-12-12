@@ -29,6 +29,10 @@
 <style>
   .hint-box {
     display: inline-block;
+    box-sizing: border-box;
+    max-width: 100%;
+    /* Last resort for a single word wider than the card. */
+    overflow-wrap: anywhere;
     font-size: 30px;
     padding: 4px 14px;
     border: 1px dashed #999;
@@ -72,12 +76,36 @@
 
     document.getElementById("len").textContent = counts.join(" ");
 
+    var hint = document.querySelector(".hint-text");
+    if (hint) allowBreakAfterSlashes(hint);
+
     var out = document.getElementById("out");
     fitClozeToWidth(out);
     loadKnownChars(function (known) {
       markUnknownChars(out, known);
     });
   })();
+
+  // Meanings look like "idea/opinion/meaning/wish/...". Browsers do not wrap
+  // at "/", so the whole run is one unbreakable word that can be wider than
+  // the card. Insert a <wbr> after every slash so it wraps there instead.
+  function allowBreakAfterSlashes(root) {
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    var nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+
+    nodes.forEach(function (node) {
+      var parts = node.nodeValue.split("/");
+      if (parts.length < 2) return;
+      var frag = document.createDocumentFragment();
+      parts.forEach(function (part, i) {
+        var last = i === parts.length - 1;
+        frag.appendChild(document.createTextNode(last ? part : part + "/"));
+        if (!last) frag.appendChild(document.createElement("wbr"));
+      });
+      node.parentNode.replaceChild(frag, node);
+    });
+  }
 
   // `_known_chars.js` (uploaded by utils/hanzi/upload_known_chars.py) sets
   // window.KNOWN_CHARS. The timestamp makes the webview fetch the current file
