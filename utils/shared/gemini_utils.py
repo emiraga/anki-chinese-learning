@@ -15,6 +15,9 @@ from .google_credentials import GEMINI_API_KEY_PATH, GOOGLE_CREDENTIALS_PATH, se
 DEFAULT_VERTEX_LOCATION = "global"
 """Default Vertex AI location when GOOGLE_GENAI_USE_VERTEXAI is enabled."""
 
+_GEMINI_DEVELOPER_API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+_CLOUD_PLATFORM_SCOPES = ("https://www.googleapis.com/auth/cloud-platform",)
+
 _TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes"})
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
@@ -143,6 +146,44 @@ def _get_vertex_project(credentials_path: Path | None = None) -> str:
     )
 
 
+def _resolve_vertex_config() -> tuple[str, str]:
+    """Ensure credentials are configured and return (project, location) for Vertex AI."""
+    if not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") and GOOGLE_CREDENTIALS_PATH.exists():
+        setup_google_credentials()
+    project = _get_vertex_project()
+    location = os.environ.get("GOOGLE_CLOUD_LOCATION", "").strip() or DEFAULT_VERTEX_LOCATION
+    return project, location
+
+
+def _get_vertex_access_token() -> str:
+    """Fetch an OAuth2 access token for Vertex AI using Application Default Credentials."""
+    import google.auth
+    import google.auth.transport.requests
+
+    credentials, _ = google.auth.default(scopes=_CLOUD_PLATFORM_SCOPES)
+    credentials.refresh(google.auth.transport.requests.Request())
+    token = credentials.token
+    if not isinstance(token, str) or not token:
+        raise ValueError("Failed to obtain a Vertex AI OAuth2 access token from Google credentials.")
+    return token
+
+
+def get_gemini_generate_content_endpoint(model: str) -> tuple[str, dict[str, str]]:
+    """
+    Return the (url, headers) for a REST generateContent call to `model`.
+
+    Uses the Gemini Developer API by default, or Vertex AI when
+    ``GOOGLE_GENAI_USE_VERTEXAI`` is set to a truthy value.
+    """
+    if _use_vertex_ai():
+        project, location = _resolve_vertex_config()
+        host = "aiplatform.googleapis.com" if location == "global" else f"{location}-aiplatform.googleapis.com"
+        url = f"https://{host}/v1/projects/{project}/locations/{location}/publishers/google/models/{model}:generateContent"
+        return url, {"Authorization": f"Bearer {_get_vertex_access_token()}"}
+
+    return _GEMINI_DEVELOPER_API_URL.format(model=model), {"x-goog-api-key": get_gemini_api_key()}
+
+
 def create_gemini_client(api_key: str | None = None) -> GeminiClient:
     """
     Create a Google Gemini client.
@@ -168,10 +209,7 @@ def create_gemini_client(api_key: str | None = None) -> GeminiClient:
     from google import genai  # type: ignore[attr-defined]
 
     if api_key is None and _use_vertex_ai():
-        if not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") and GOOGLE_CREDENTIALS_PATH.exists():
-            setup_google_credentials()
-        project = _get_vertex_project()
-        location = os.environ.get("GOOGLE_CLOUD_LOCATION", "").strip() or DEFAULT_VERTEX_LOCATION
+        project, location = _resolve_vertex_config()
         return genai.Client(vertexai=True, project=project, location=location)
 
     if api_key is None:

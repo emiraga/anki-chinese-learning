@@ -113,5 +113,56 @@ def test_explicit_api_key_overrides_vertex_env_var(monkeypatch: pytest.MonkeyPat
     assert calls == [{"api_key": "explicit-key"}]
 
 
+def test_generate_content_endpoint_defaults_to_developer_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GOOGLE_GENAI_USE_VERTEXAI", raising=False)
+    monkeypatch.setattr(gemini_utils, "get_gemini_api_key", lambda: "test-api-key")
+
+    url, headers = gemini_utils.get_gemini_generate_content_endpoint("gemini-3.8-flash-tts")
+
+    assert url == "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent"
+    assert headers == {"x-goog-api-key": "test-api-key"}
+
+
+def test_generate_content_endpoint_vertex_global(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    creds_file = tmp_path / "gcloud_account.json"
+    creds_file.write_text(json.dumps({"project_id": "my-gcp-project"}))
+
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "1")
+    monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
+    monkeypatch.delenv("GOOGLE_CLOUD_LOCATION", raising=False)
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+    monkeypatch.setattr(gemini_utils, "GOOGLE_CREDENTIALS_PATH", creds_file)
+    monkeypatch.setattr(
+        gemini_utils,
+        "setup_google_credentials",
+        lambda: monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(creds_file)),
+    )
+    monkeypatch.setattr(gemini_utils, "_get_vertex_access_token", lambda: "fake-oauth-token")
+
+    url, headers = gemini_utils.get_gemini_generate_content_endpoint("gemini-3.8-flash-tts")
+
+    assert (
+        url
+        == "https://aiplatform.googleapis.com/v1/projects/my-gcp-project/locations/global/publishers/google/models/gemini-3.8-flash-tts:generateContent"
+    )
+    assert headers == {"Authorization": "Bearer fake-oauth-token"}
+
+
+def test_generate_content_endpoint_vertex_regional(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "true")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "override-project")
+    monkeypatch.setenv("GOOGLE_CLOUD_LOCATION", "us-central1")
+    monkeypatch.setattr(gemini_utils, "GOOGLE_CREDENTIALS_PATH", tmp_path / "missing.json")
+    monkeypatch.setattr(gemini_utils, "_get_vertex_access_token", lambda: "fake-oauth-token")
+
+    url, headers = gemini_utils.get_gemini_generate_content_endpoint("gemini-3.8-flash-tts")
+
+    assert (
+        url
+        == "https://us-central1-aiplatform.googleapis.com/v1/projects/override-project/locations/us-central1/publishers/google/models/gemini-3.8-flash-tts:generateContent"
+    )
+    assert headers == {"Authorization": "Bearer fake-oauth-token"}
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))

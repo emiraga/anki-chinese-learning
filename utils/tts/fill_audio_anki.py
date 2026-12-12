@@ -35,7 +35,7 @@ from shared.anki_utils import (
     store_media_file,
     update_note_audio_field,
 )
-from shared.gemini_utils import STRONG_GEMINI_MODEL, get_gemini_api_key
+from shared.gemini_utils import STRONG_GEMINI_MODEL, get_gemini_generate_content_endpoint
 from shared.google_credentials import setup_google_credentials
 
 # Anki limits media filenames to 120 bytes (UTF-8), and a CJK character takes 3
@@ -79,7 +79,6 @@ _GEMINI_TTS_MODELS = (("gemini-3.8-flash-tts", 2, "g38"), ("gemini-3.8-flash-lit
 _GEMINI_MODEL_TAGS = frozenset(tag for _, _, tag in _GEMINI_TTS_MODELS)
 # The model that transcribes a clip to check it, see gemini_transcribe.
 _GEMINI_CHECK_MODEL = STRONG_GEMINI_MODEL
-_GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 _GEMINI_VOICE_PREFIX = "gemini-"
 _GEMINI_VOICES = tuple(f"{_GEMINI_VOICE_PREFIX}{speaker}" for speaker in ("Kore", "Aoede", "Charon"))
 _GEMINI_DIRECTOR_NOTES = (
@@ -326,13 +325,16 @@ class GeminiTTSFailedError(RuntimeError):
 
 
 def gemini_generate_content(model: str, body: dict[str, Any]) -> dict[str, Any]:
-    """POST a generateContent request to the Gemini API and return the first part of the first candidate ({} if none)."""
+    """POST a generateContent request to the Gemini API (or Vertex AI) and return the first part of the first candidate ({} if none)."""
+    url, headers = get_gemini_generate_content_endpoint(model)
     response = requests.post(
-        _GEMINI_API_URL.format(model=model),
-        headers={"x-goog-api-key": get_gemini_api_key()},
+        url,
+        headers=headers,
         json=body,
         timeout=180,
     )
+    if not response.ok:
+        print(f"Gemini API error ({response.status_code}): {response.text}")
     response.raise_for_status()
     candidates = response.json().get("candidates") or [{}]
     parts = candidates[0].get("content", {}).get("parts") or [{}]
@@ -351,7 +353,7 @@ def gemini_synthesize(model: str, prompt: str, speaker: str) -> bytes | None:
     part = gemini_generate_content(
         model,
         {
-            "contents": [{"parts": [{"text": prompt}]}],
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": speaker}}},
@@ -418,6 +420,7 @@ def gemini_transcribe(mp3: bytes, text: str) -> str:
         {
             "contents": [
                 {
+                    "role": "user",
                     "parts": [
                         {
                             "text": (
@@ -429,7 +432,7 @@ def gemini_transcribe(mp3: bytes, text: str) -> str:
                             )
                         },
                         {"inlineData": {"mimeType": "audio/mp3", "data": base64.b64encode(mp3).decode()}},
-                    ]
+                    ],
                 }
             ]
         },
