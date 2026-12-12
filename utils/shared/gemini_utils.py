@@ -10,7 +10,12 @@ import time
 from pathlib import Path
 from typing import Protocol
 
-from .google_credentials import GEMINI_API_KEY_PATH, GOOGLE_CREDENTIALS_PATH
+from .google_credentials import GEMINI_API_KEY_PATH, GOOGLE_CREDENTIALS_PATH, setup_google_credentials
+
+DEFAULT_VERTEX_LOCATION = "global"
+"""Default Vertex AI location when GOOGLE_GENAI_USE_VERTEXAI is enabled."""
+
+_TRUTHY_ENV_VALUES = frozenset({"1", "true", "yes"})
 
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 """Fast, cheap model used by default (POS tagging, example sentences, translation)."""
@@ -108,21 +113,66 @@ def get_gemini_api_key(credentials_path: str | Path | None = None) -> str:
     )
 
 
+def _use_vertex_ai() -> bool:
+    """Return True when GOOGLE_GENAI_USE_VERTEXAI is set to a truthy value."""
+    return os.environ.get("GOOGLE_GENAI_USE_VERTEXAI", "").strip().lower() in _TRUTHY_ENV_VALUES
+
+
+def _get_vertex_project(credentials_path: Path | None = None) -> str:
+    """Resolve the GCP project ID from GOOGLE_CLOUD_PROJECT or the service-account JSON."""
+    project = os.environ.get("GOOGLE_CLOUD_PROJECT", "").strip()
+    if project:
+        return project
+
+    path = credentials_path
+    if path is None:
+        env_creds = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS", "").strip()
+        path = Path(env_creds) if env_creds else GOOGLE_CREDENTIALS_PATH
+
+    if path.exists():
+        with path.open() as f:
+            creds = json.load(f)
+        project_id = creds.get("project_id")
+        if isinstance(project_id, str) and project_id.strip():
+            return project_id.strip()
+
+    raise ValueError(
+        "Vertex AI enabled (GOOGLE_GENAI_USE_VERTEXAI) but no GCP project found. "
+        "Set GOOGLE_CLOUD_PROJECT or provide a service-account JSON with 'project_id' "
+        f"at {GOOGLE_CREDENTIALS_PATH}."
+    )
+
+
 def create_gemini_client(api_key: str | None = None) -> GeminiClient:
     """
     Create a Google Gemini client.
 
+    Uses the Gemini Developer API by default. When ``GOOGLE_GENAI_USE_VERTEXAI``
+    is set to a truthy value (``1``, ``true``, ``yes``) and no explicit
+    ``api_key`` is passed, authenticates against Vertex AI using
+    ``GOOGLE_APPLICATION_CREDENTIALS`` (falling back to
+    ``utils/tts/gcloud_account.json``), ``GOOGLE_CLOUD_PROJECT`` (falling back
+    to ``project_id`` in the credentials JSON), and ``GOOGLE_CLOUD_LOCATION``
+    (defaulting to ``global``).
+
     Args:
         api_key: Optional API key. If not provided, will be retrieved
-                 using get_gemini_api_key()
+                 using get_gemini_api_key() (or Vertex AI when enabled).
 
     Returns:
         A genai.Client instance
 
     Raises:
-        Exception: If API key is not found or client creation fails
+        Exception: If credentials/API key are not found or client creation fails
     """
     from google import genai  # type: ignore[attr-defined]
+
+    if api_key is None and _use_vertex_ai():
+        if not os.environ.get("GOOGLE_APPLICATION_CREDENTIALS") and GOOGLE_CREDENTIALS_PATH.exists():
+            setup_google_credentials()
+        project = _get_vertex_project()
+        location = os.environ.get("GOOGLE_CLOUD_LOCATION", "").strip() or DEFAULT_VERTEX_LOCATION
+        return genai.Client(vertexai=True, project=project, location=location)
 
     if api_key is None:
         api_key = get_gemini_api_key()

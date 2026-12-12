@@ -1,5 +1,7 @@
 #!/bin/sh
 
+echo use GOOGLE_GENAI_USE_VERTEXAI=1 in case of emergency
+
 set -x
 set -e
 
