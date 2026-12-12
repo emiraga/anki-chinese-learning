@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Tag
 
 # Add shared utilities to path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -142,7 +142,7 @@ def parse_etymology_section(soup: BeautifulSoup, header_text: str, image_map: di
             # Get the next sibling elements until we hit <hr>
             current = h3.next_sibling
             while current and getattr(current, "name", None) != "hr":
-                if hasattr(current, "find_all"):
+                if isinstance(current, Tag):
                     # Look for div elements with id starting with "etymology"
                     for div in current.find_all("div", id=True):
                         div_id = str(div["id"])

@@ -29,8 +29,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from pydub import AudioSegment  # pyrefly: ignore[missing-import]
-from tqdm import tqdm  # pyrefly: ignore[missing-import]
+from pydub import AudioSegment  # ty: ignore[import-not-found]
+from tqdm import tqdm  # ty: ignore[import-not-found]
 
 # Cache file location (same directory as script)
 CACHE_FILE = Path(__file__).resolve().parent / ".loudness_cache.json"

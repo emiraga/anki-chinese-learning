@@ -30,10 +30,10 @@ def _install_fake_genai(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, objec
             calls.append(kwargs)
 
     fake_genai = types.ModuleType("google.genai")
-    fake_genai.Client = FakeClient  # type: ignore[attr-defined]
+    fake_genai.Client = FakeClient  # ty: ignore[missing-attribute]
 
     fake_google = types.ModuleType("google")
-    fake_google.genai = fake_genai  # type: ignore[attr-defined]
+    fake_google.genai = fake_genai  # ty: ignore[missing-attribute]
 
     monkeypatch.setitem(sys.modules, "google", fake_google)
     monkeypatch.setitem(sys.modules, "google.genai", fake_genai)

@@ -630,8 +630,6 @@ def update_audio_on_a_note(note_type: str, target_text: str, pinyin_hint: str | 
 
     # Get note information
     note_info = get_note_info(note_id)
-    if not note_info:
-        return
 
     # Use the more efficient version
     update_audio_for_note(note_id, note_info, target_text, pinyin_hint)

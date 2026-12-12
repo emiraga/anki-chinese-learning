@@ -9,7 +9,7 @@
     "start": "react-router-serve ./build/server/index.js",
     "check": "yarn check:js && yarn check:python",
     "check:js": "react-router typegen && tsc && npm run typecheck --prefix public/tone_trainer",
-    "check:python": "uv run pyrefly check --min-severity warn",
+    "check:python": "uv run ty check --error-on-warning",
     "test": "yarn test:js && yarn test:python",
     "test:js": "jest",
     "test:python": "uv run pytest",
