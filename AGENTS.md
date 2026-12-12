@@ -1,6 +1,6 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to AI coding agents when working with code in this repository.
 
 ## Project Overview
 
@@ -73,13 +73,15 @@ Files are named using underscores as separators.
 
 ## Testing and Quality
 
+- Python dependencies and dev tools are managed with **`uv`** (`uv sync`, `uv run ...`); standalone scripts in `utils/` use PEP 723 inline script metadata (`uv run --script`)
 - ESLint configuration with TypeScript, React, and accessibility rules
 - Type checking with `yarn check` (runs both of the following):
   - `yarn check:js`: TypeScript (`tsc`)
-  - `yarn check:python`: Python, using **ty** (not mypy/pyright), scoped
+  - `yarn check:python`: Python, using **ty** (`uv run ty check --error-on-warning`, not mypy/pyright), scoped
     to `utils/` and `anki/` via `[tool.ty]` in `pyproject.toml`
 - Linting with `yarn lint` (ESLint + Ruff); auto-fix with `yarn lint:fix`
-- Tests with `yarn test` (Jest for JS, pytest-style scripts for Python)
+- Tests with `yarn test` (Jest for JS, `uv run pytest` for Python)
+- Typecheck and lint after each major task
 
 ## Common Development Patterns
 
@@ -104,8 +106,7 @@ Custom hooks like `useAnkiCards`, `useAnkiCharacters`, etc. handle:
 - Proper error handling and user feedback
 - Progress tracking for long-running operations
 - For anki queries, use this as a documentation https://docs.ankiweb.net/searching.html
-- typecheck and lint after each major task
 
-# Methods
+## Methods
 
 Do not create git branches, everything goes to 'main'
