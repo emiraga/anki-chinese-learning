@@ -109,4 +109,5 @@ Custom hooks like `useAnkiCards`, `useAnkiCharacters`, etc. handle:
 
 ## Methods
 
-Do not create git branches, everything goes to 'main'
+- Do not create git branches, everything goes to `main`.
+- **Running git commands**: Read-only git commands (`git status`, `git diff`, `git log`, `git grep`) work inside the sandbox. Write and network git commands (`git add`, `git commit`, `git push`, `git pull`, `git fetch`, etc.) fail inside the sandbox because `.git/index.lock` creation and remote network access are blocked — run them directly with `BypassSandbox: true` instead of retrying.
