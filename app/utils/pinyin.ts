@@ -1,4 +1,5 @@
 import pinyin from "pinyin";
+import { diacriticToNumber } from "pinyin-tools";
 
 export type PinyinType = {
   pinyinAccented: string;
@@ -52,3 +53,17 @@ export const stripPinyinTones = (pinyin: string): string => {
     });
   return cleanPinyin;
 };
+
+export function getPinyinVariants(pinyinStr: string): string[] {
+  const lower = pinyinStr.trim().toLowerCase();
+  const numbered = diacriticToNumber(lower).toLowerCase();
+  const variants = new Set<string>([lower, numbered]);
+  if (!/[1-5]$/.test(numbered)) {
+    variants.add(`${numbered}5`);
+  }
+  if (numbered.includes("v")) {
+    variants.add(numbered.replace(/v/g, "ü"));
+    variants.add(numbered.replace(/v/g, "u:"));
+  }
+  return Array.from(variants);
+}

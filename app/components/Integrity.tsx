@@ -6,7 +6,9 @@ import anki, {
 } from "~/apis/anki";
 import { ACTOR_TAGS_MAP } from "~/data/pinyin_table";
 import { useEffect, useState } from "react";
+import { Link } from "react-router";
 import { CARDS_INFO, deckMatches } from "~/data/cards";
+import { getPinyinVariants } from "~/utils/pinyin";
 import { LoadingProgressBar } from "./LoadingProgressBar";
 
 /**
@@ -287,6 +289,97 @@ function IntegrityFilteredDecks() {
   );
 }
 
+function MultiplePronunciationMeaning({
+  notesByCards,
+}: {
+  notesByCards: NoteWithCards[];
+}) {
+  const issues: {
+    noteId: number;
+    traditional: string;
+    missingPinyins: string[];
+    allPinyins: string[];
+    meaning: string;
+  }[] = [];
+
+  for (const note of notesByCards) {
+    if (note.modelName !== "Hanzi") {
+      continue;
+    }
+    const traditional = note.fields["Traditional"]?.value ?? "";
+    const pinyinField = note.fields["Pinyin"]?.value ?? "";
+    const pinyinOthersField = note.tags.includes(
+      "chinese::multiple-pronounciation-character",
+    )
+      ? (note.fields["Pinyin others"]?.value ?? "")
+      : "";
+
+    const pronunciations = Array.from(
+      new Set(
+        [...pinyinField.split(","), ...pinyinOthersField.split(",")]
+          .map((p) => p.trim())
+          .filter((p) => p.length > 0),
+      ),
+    );
+
+    if (pronunciations.length <= 1) {
+      continue;
+    }
+
+    const meaning =
+      note.fields["Meaning 2"]?.value ?? note.fields["Meaning"]?.value ?? "";
+    const meaningLower = meaning.toLowerCase();
+    const missingPinyins = pronunciations.filter(
+      (p) => !getPinyinVariants(p).some((v) => meaningLower.includes(v)),
+    );
+
+    if (missingPinyins.length > 0) {
+      issues.push({
+        noteId: note.noteId,
+        traditional,
+        missingPinyins,
+        allPinyins: pronunciations,
+        meaning,
+      });
+    }
+  }
+
+  if (issues.length === 0) {
+    return undefined;
+  }
+
+  return (
+    <>
+      <h3 className="font-serif text-3xl">
+        Multiple pronunciation characters missing pinyin in meaning:
+      </h3>
+      {issues.map((issue) => (
+        <div key={issue.noteId}>
+          🚨{" "}
+          <Link
+            to={`/char/${issue.traditional}#phrases`}
+            className="underline hover:text-blue-500"
+          >
+            {issue.traditional}
+          </Link>{" "}
+          ({issue.allPinyins.join(", ")}) — missing in meaning:{" "}
+          {issue.missingPinyins.join(", ")} (meaning: {issue.meaning})
+          <button
+            className="rounded-2xl bg-blue-100 dark:bg-blue-900 p-1 ml-2 inline text-xs text-blue-500 dark:text-blue-300 hover:bg-blue-200 dark:hover:bg-blue-800 transition-colors"
+            onClick={async () => {
+              await ankiOpenBrowse(
+                `note:Hanzi Traditional:${issue.traditional}`,
+              );
+            }}
+          >
+            anki
+          </button>
+        </div>
+      ))}
+    </>
+  );
+}
+
 // Configuration for continuous progress bar
 const PROGRESS_STAGE_CONFIG = {
   "Finding notes...": { start: 0, end: 1 },
@@ -330,6 +423,11 @@ export const IntegrityEverything: React.FC<{}> = ({}) => {
       {!loading && (
         <section className="block m-4">
           <ListeningDuplicatePinyin notesByCards={notesByCards} />
+        </section>
+      )}
+      {!loading && (
+        <section className="block m-4">
+          <MultiplePronunciationMeaning notesByCards={notesByCards} />
         </section>
       )}
     </>
