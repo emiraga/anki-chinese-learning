@@ -211,7 +211,13 @@ A code without extra marking stands for the most common case:
 {code_sections}"""
 
 
-def suggest_pos_with_gemini(traditional: str, meaning: str, pos_mapping: dict[str, Any], gemini_client: Any) -> str:
+def suggest_pos_with_gemini(
+    traditional: str,
+    meaning: str,
+    pos_mapping: dict[str, Any],
+    gemini_client: Any,
+    pinyin: str = "",
+) -> str:
     """
     Use Gemini AI to suggest the appropriate POS(s) for a Chinese phrase.
     A single phrase may have multiple POS values.
@@ -221,6 +227,7 @@ def suggest_pos_with_gemini(traditional: str, meaning: str, pos_mapping: dict[st
         meaning (str): English meaning of the phrase
         pos_mapping (dict): Dictionary mapping POS codes to their descriptions
         gemini_client: The Gemini client instance
+        pinyin (str): Optional target pronunciation (Pinyin) to disambiguate heteronyms
 
     Returns:
         str: The suggested POS code(s) separated by "/", or empty string if unable to determine
@@ -228,6 +235,7 @@ def suggest_pos_with_gemini(traditional: str, meaning: str, pos_mapping: dict[st
     Raises:
         Exception: If Gemini fails or replies with a code that is not in pos_mapping
     """
+    pinyin_line = f"Pinyin: {pinyin}\n" if pinyin else ""
     prompt = f"""You are a Chinese language expert specializing in Taiwan Mandarin. Determine the part(s) of speech (POS)
 of a Chinese word/phrase, using the TOCFL classification explained below.
 
@@ -236,11 +244,19 @@ of a Chinese word/phrase, using the TOCFL classification explained below.
 ## Task
 
 Chinese (Traditional): {traditional}
-English meaning: {meaning}
+{pinyin_line}English meaning: {meaning}
 
 Apply the "How to recognize it" tests and the "Don't confuse with" notes above to decide. A word can have
 multiple POS if it's commonly used in different ways (e.g. 壞 is Vs in 他很壞 and Vp in 電腦壞了), but only
-list a POS that matches the given English meaning.
+list a POS that matches the given pronunciation and its corresponding English meaning.
+
+IMPORTANT - Pronunciation variants (破音字 / heteronyms):
+- Pay close attention to the Pinyin above. Many Chinese characters and words have multiple pronunciations
+  with different meanings and parts of speech (for example, 行 as háng means "row/line/profession", whereas
+  as xíng it means "to walk/to be OK").
+- The English meaning field may list definitions for OTHER pronunciations too (often marked with a different
+  pinyin in brackets, such as "[xíng] ..."). Ignore any meanings belonging to a different pronunciation, and
+  ONLY return POS codes for the target Pinyin.
 
 Reply with ONLY the POS code(s), exactly as written above, separated by commas if multiple
 (e.g. "N" or "Vs, Vp"). Nothing else."""
@@ -267,6 +283,8 @@ def generate_examples_json_with_gemini(
     pos_codes: str,
     pos_mapping: dict[str, Any],
     gemini_client: Any,
+    pinyin: str = "",
+    meaning: str = "",
     avoid_characters: set[str] | None = None,
     existing_sentences: list[str] | None = None,
 ) -> dict[str, Any]:
@@ -278,6 +296,8 @@ def generate_examples_json_with_gemini(
         pos_codes (str): POS codes separated by "/" (e.g., "N/V")
         pos_mapping (dict): Dictionary mapping POS codes to their descriptions
         gemini_client: The Gemini client instance
+        pinyin (str): Optional target pronunciation (Pinyin) to disambiguate heteronyms
+        meaning (str): Optional English meaning of the phrase (may include other readings)
         avoid_characters (set): Optional characters the sentences must not use
             (e.g. characters the learner does not know yet)
         existing_sentences (list): Optional sentences that must not be repeated
@@ -323,9 +343,16 @@ def generate_examples_json_with_gemini(
         existing_list = "\n".join(f"- {sentence}" for sentence in existing_sentences)
         extra_instructions += f"\nThese sentences already exist. Write NEW sentences, do not repeat them:\n{existing_list}\n"
 
+    word_context_lines = [f'Generate example sentences for the word/phrase "{traditional}".']
+    if pinyin:
+        word_context_lines.append(f"Target pronunciation (Pinyin): {pinyin}")
+    if meaning:
+        word_context_lines.append(f"Meaning: {meaning}")
+    word_context = "\n".join(word_context_lines)
+
     prompt = f"""You are a Chinese language expert specializing in Taiwan Mandarin.
 
-Generate example sentences for the word/phrase "{traditional}".
+{word_context}
 
 The phrase has these parts of speech:
 {pos_list}
@@ -336,10 +363,25 @@ Available POS codes (you MUST use ONLY these exact codes as JSON keys):
 IMPORTANT: This system uses Taiwan TOCFL grammar categories. There is NO "A", "Adj", or "Adjective" code.
 What English calls "adjectives" are classified as "Vs" (intransitive state verbs) in this system.
 
+CRITICAL - Pronunciation variants (破音字 / heteronyms) and meaning:
+- Pay close attention to the target pronunciation (Pinyin) and Meaning above.
+- A character or word may have multiple pronunciations with completely different meanings and usages
+  (for example, 行 pronounced háng means "row/line/profession/firm", whereas xíng means "to walk/to be OK").
+- The Meaning field may also list definitions for OTHER pronunciations (often marked in brackets like
+  "[xíng] ..."). Ignore meanings that belong to a different pronunciation.
+- EVERY example sentence MUST use "{traditional}" with the target pronunciation and its corresponding
+  meaning—NEVER a different pronunciation variant or meaning. Double-check every sentence (especially
+  when "{traditional}" appears inside a compound word) to verify its pronunciation in that context
+  matches the target Pinyin (for example, 銀行 uses háng, whereas 旅行社 uses xíng).
+- If any listed POS code above only applies to a DIFFERENT pronunciation of "{traditional}", skip it
+  rather than writing a sentence with the wrong pronunciation.
+
 Requirements:
-1. Generate at least ONE example sentence for each POS listed above, and at least TWO sentences in total
-2. If a POS has importantly different usages, generate multiple examples
-3. You MAY add examples for additional POS codes from the list above if the phrase is commonly used that way
+1. Generate at least ONE example sentence for each listed POS that matches the target pronunciation
+   and meaning, and at least TWO sentences in total
+2. If a POS has importantly different usages (for the target pronunciation), generate multiple examples
+3. You MAY add examples for additional POS codes from the list above ONLY if the phrase is commonly
+   used that way with the target pronunciation and meaning
 4. Sentences should reflect casual Taiwan Mandarin conversation
 5. Use Traditional Chinese characters
 6. CRITICAL: Use ONLY the exact codes shown above as JSON keys (e.g., "N", "V", "Vs", "Adv").
@@ -1054,6 +1096,8 @@ def fill_sentence_traditional(known_characters: set[str], pos_mapping: dict[str,
                 pos_value,
                 pos_mapping,
                 gemini_client,
+                pinyin=fields.get("Pinyin", {}).get("value", "").strip(),
+                meaning=fields.get("Meaning", {}).get("value", "").strip(),
                 avoid_characters=avoid_characters,
                 existing_sentences=list(sentences),
             )
@@ -1241,12 +1285,16 @@ Requirements:
    near-synonyms would not fit.
 2. Do NOT add a hint by default. Only as a last resort, when no natural context can single out the
    word, add a short English hint: {{{{c1::{traditional}::hint}}}}. Most cards should have no hint.
-3. If the word is a separable verb, you may split it, clozing each part: {{{{c1::看}}}}了兩次{{{{c1::病}}}}.
-4. Use common, everyday vocabulary around the word.
-5. Outside the cloze, do NOT use any character of the hidden word ({"、".join(sorted(extract_all_characters(traditional)))}),
+3. Pay close attention to the Pinyin and Meaning above: if the word has multiple pronunciations
+   (heteronyms / 破音字) with different meanings, the Meaning field may also list definitions for other
+   pronunciations (e.g. "[xíng] ..."). Use ONLY the target pronunciation and its corresponding meaning,
+   never a different pronunciation variant.
+4. If the word is a separable verb, you may split it, clozing each part: {{{{c1::看}}}}了兩次{{{{c1::病}}}}.
+5. Use common, everyday vocabulary around the word.
+6. Outside the cloze, do NOT use any character of the hidden word ({"、".join(sorted(extract_all_characters(traditional)))}),
    neither alone nor as part of another word: a repeated character gives the answer away. For example,
    for 救命, "救生員聽到有人喊「{{{{c1::救命}}}}」" is bad, because 救生員 reveals 救.
-6. Do not reuse these sentences, which the learner has already seen:
+7. Do not reuse these sentences, which the learner has already seen:
 {avoid_list}
 
 Reply in this EXACT JSON format (no markdown, no code blocks):
@@ -1424,11 +1472,12 @@ def update_fields_for_note(
         current_pos = get_field_value(note_info, "POS")
         traditional = get_field_value(note_info, "Traditional")
         meaning = get_field_value(note_info, "Meaning")
+        pinyin = get_field_value(note_info, "Pinyin")
 
         # Use AI to suggest POS if empty, Traditional ≤ 5 chars, and Gemini client available
         if not current_pos and traditional and len(traditional) <= 5 and meaning and gemini_client:
             print(f"  Suggesting POS for '{traditional}' ({meaning})...")
-            suggested_pos = suggest_pos_with_gemini(traditional, meaning, pos_mapping, gemini_client)
+            suggested_pos = suggest_pos_with_gemini(traditional, meaning, pos_mapping, gemini_client, pinyin=pinyin)
             if suggested_pos:
                 fields_to_update["POS"] = suggested_pos
                 current_pos = suggested_pos  # Use for POS Description processing below
@@ -1452,8 +1501,12 @@ def update_fields_for_note(
 
         # Generate examples if empty, Traditional ≤ 3 chars, has POS, and Gemini client available
         if not current_examples_json and traditional and len(traditional) <= 6 and pos_value and gemini_client:
+            pinyin = get_field_value(note_info, "Pinyin")
+            meaning = get_field_value(note_info, "Meaning")
             print(f"  Generating examples for '{traditional}' with POS: {pos_value}...")
-            examples_dict = generate_examples_json_with_gemini(traditional, pos_value, pos_mapping, gemini_client)
+            examples_dict = generate_examples_json_with_gemini(
+                traditional, pos_value, pos_mapping, gemini_client, pinyin=pinyin, meaning=meaning
+            )
             if examples_dict:
                 fields_to_update["Examples JSON"] = json.dumps(examples_dict, ensure_ascii=False)
 
